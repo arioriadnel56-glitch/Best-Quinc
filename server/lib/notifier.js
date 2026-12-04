@@ -9,7 +9,7 @@ async function envoyerEmail({ a, sujet, texte }) {
   if (!emailConfigure()) return { ok: false, erreur: 'E-mail non configuré (EMAIL_API_KEY et EMAIL_FROM).' };
   if (!a) return { ok: false, erreur: 'Aucune adresse e-mail pour cette entreprise.' };
   try {
-    const res = await fetch('https://api.resend.com/emails', {
+    const res = env.email.fournisseur === 'brevo' ? await envoyerBrevo({ a, sujet, texte }) : await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.email.apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: env.email.from, to: [a], subject: sujet, text: texte }),
@@ -20,6 +20,18 @@ async function envoyerEmail({ a, sujet, texte }) {
   } catch {
     return { ok: false, erreur: 'Le service e-mail ne répond pas.' };
   }
+}
+
+// Brevo (ex-Sendinblue) : EMAIL_FROM au format « Nom <adresse@domaine> » ou « adresse@domaine »
+function envoyerBrevo({ a, sujet, texte }) {
+  const m = /^\s*(?:"?([^"<]*?)"?\s*)?<([^>]+)>\s*$/.exec(env.email.from);
+  const expediteur = m ? { name: (m[1] || 'Best-Quinca').trim() || 'Best-Quinca', email: m[2].trim() } : { name: 'Best-Quinca', email: env.email.from };
+  return fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': env.email.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ sender: expediteur, to: [{ email: a }], subject: sujet, textContent: texte }),
+    signal: AbortSignal.timeout(15000),
+  });
 }
 
 // Numéro international sans « + » : indicatif du pays (défaut 229) + numéro local

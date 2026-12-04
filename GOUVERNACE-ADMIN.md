@@ -47,7 +47,7 @@ prolongation exceptionnelle · changement de tarif · activation/désactivation 
 
 ## Agrégateurs de paiement
 
-KkiaPay et FedaPay : opérationnels. Clés **chiffrées** (même mécanisme que les Paramètres), jamais réaffichées. Désactiver un fournisseur bloque les **nouveaux** paiements ; la confirmation d'un paiement déjà engagé reste possible. **CinetPay : clés et URL préparables, mais l'adaptateur de paiement n'est pas encore développé** — il ne peut pas être activé.
+SasPay (seul agrégateur) : opérationnel. Clés **chiffrées** (même mécanisme que les Paramètres), jamais réaffichées. Désactiver un fournisseur bloque les **nouveaux** paiements ; la confirmation d'un paiement déjà engagé reste possible. **CinetPay : clés et URL préparables, mais l'adaptateur de paiement n'est pas encore développé** — il ne peut pas être activé.
 
 ## Relances
 
@@ -62,7 +62,7 @@ KkiaPay et FedaPay : opérationnels. Clés **chiffrées** (même mécanisme que 
 
 ## Variables d'environnement ajoutées (toutes facultatives, voir `.env.example`)
 
-`EMAIL_API_KEY`, `EMAIL_FROM`, `CRON_SECRET`, `RELANCES_AUTO`, `SEUIL_ENGAGEMENT`, `CONSERVATION_ANS`, `CINETPAY_SITE_ID`, `CINETPAY_API_KEY`, `CINETPAY_SECRET_KEY`.
+`EMAIL_API_KEY`, `EMAIL_FROM`, `CRON_SECRET`, `RELANCES_AUTO`, `SEUIL_ENGAGEMENT`, `CONSERVATION_ANS`, `SASPAY_API_KEY`, `SASPAY_WEBHOOK_SECRET`.
 
 ## Tests
 

@@ -352,7 +352,7 @@
       const liste = await api(`/paiements?statut=${encodeURIComponent(filtre.value)}`);
       corps.replaceChildren(...(liste.length ? liste.map((p) => {
         const [lib, cls] = STATUTS[p.statut] || [p.statut, ''];
-        return h('tr', {}, h('td', {}, p.cree_le), h('td', {}, p.entreprise), h('td', {}, p.plan === 'annuel' ? 'Annuel' : 'Mensuel'), h('td', {}, p.agregateur === 'fedapay' ? 'FedaPay' : p.agregateur === 'kkiapay' ? 'KkiaPay' : p.agregateur),
+        return h('tr', {}, h('td', {}, p.cree_le), h('td', {}, p.entreprise), h('td', {}, p.plan === 'annuel' ? 'Annuel' : 'Mensuel'), h('td', {}, ({ saspay: 'SasPay', fedapay: 'FedaPay (ancien)', kkiapay: 'KkiaPay (ancien)' })[p.agregateur] || p.agregateur),
           h('td', {}, p.reference_transaction ? h('span', { class: 'mono' }, p.reference_transaction) : '—'),
           h('td', { class: 'num' }, fcfa(p.montant)), h('td', {}, h('span', { class: `puce ${cls}` }, lib)));
       }) : [h('tr', {}, h('td', { colspan: 7, class: 'aide' }, 'Aucun paiement.'))]));
@@ -531,7 +531,7 @@
   };
 
   VUES.parametres = async (vue) => {
-    const { parametres: P, webhook_kkiapay: webhook, webhook_fedapay: webhookFeda } = await api('/parametres');
+    const { parametres: P, webhook_saspay: webhook, saspay_mode: modeSasPay } = await api('/parametres');
     const saisies = {};   // clé -> input
     const aEffacer = new Set();
 
@@ -562,8 +562,6 @@
       return h('div', { class: 'param' }, h('div', { class: 'param-tete' }, h('label', {}, libelle), puce(k)), input, aide && h('small', {}, aide));
     }
 
-    const sandbox = h('input', { type: 'checkbox', checked: P.kkiapay_sandbox.valeur !== 'false' });
-    const sandboxFeda = h('input', { type: 'checkbox', checked: P.fedapay_sandbox.valeur !== 'false' });
     const entier = (k, libelle, aide) => {
       const input = h('input', { type: 'number', inputmode: 'numeric', step: 1, value: P[k].valeur, 'aria-label': libelle });
       saisies[k] = input;
@@ -583,34 +581,22 @@
           else if (v === '') { if (P[k].source === 'admin' && !(k in P && typeof P[k].valeur === 'string' && /^\d+$/.test(P[k].valeur))) effacer.push(k); }
           else if (v !== String(P[k].valeur || '')) valeurs[k] = v;
         }
-        if (String(sandbox.checked) !== String(P.kkiapay_sandbox.valeur !== 'false')) valeurs.kkiapay_sandbox = sandbox.checked;
-        if (String(sandboxFeda.checked) !== String(P.fedapay_sandbox.valeur !== 'false')) valeurs.fedapay_sandbox = sandboxFeda.checked;
         if (!Object.keys(valeurs).length && !effacer.length) { toast('Aucune modification à enregistrer.'); return; }
         await api('/parametres', { method: 'PUT', body: { valeurs, effacer } });
         toast('Paramètres enregistrés.');
         await VUES.parametres(vue);
       });
     } },
-      h('section', { class: 'carte' }, h('h2', {}, 'Paiement KkiaPay'),
-        h('p', { class: 'aide' }, 'Ces clés se trouvent dans votre tableau de bord KkiaPay, menu Développeurs → Clés API. Elles sont chiffrées avant d\'être enregistrées et ne sont plus jamais affichées.'),
-        champTexte('kkiapay_public_key', 'Clé publique', 'Visible par les navigateurs : elle sert à ouvrir la fenêtre de paiement.'),
-        cleSecrete('kkiapay_private_key', 'Clé privée', 'Utilisée uniquement par le serveur pour vérifier chaque paiement.'),
-        cleSecrete('kkiapay_secret', 'Clé secrète API', 'Clé secrète du compte KkiaPay. Elle sert aussi à authentifier les notifications (webhook) envoyées par KkiaPay.'),
-        h('div', { class: 'param' }, h('label', { class: 'case' }, sandbox, 'Mode test (sandbox) — aucun vrai argent n\'est débité'),
-          h('small', {}, 'Décochez-le uniquement avec vos clés de production.')),
-        h('div', { class: 'param' }, h('div', { class: 'param-tete' }, h('label', {}, 'Adresse de notification (webhook) à saisir dans KkiaPay')),
+      h('section', { class: 'carte' }, h('h2', {}, 'Paiement SasPay'),
+        h('p', { class: 'aide' }, 'SasPay est le seul moyen de paiement de la plateforme (Mobile Money et carte). Ces valeurs se trouvent dans votre tableau de bord SasPay, section Développeur. Elles sont chiffrées avant d\'être enregistrées et ne sont plus jamais affichées.'),
+        cleSecrete('saspay_api_key', 'Clé API secrète (sk_test_… ou sk_live_…)', 'Utilisée uniquement par le serveur pour créer chaque paiement et le vérifier. Une clé sk_test_… = mode test (aucun vrai argent) ; une clé sk_live_… = paiements réels.'),
+        h('div', { class: 'param' }, h('div', { class: 'param-tete' }, h('label', {}, 'Mode actuel')),
+          h('p', { class: 'aide' }, modeSasPay === 'production' ? 'Production : les paiements sont réels.' : modeSasPay === 'sandbox' ? 'Test (sandbox) : aucun vrai argent n\'est débité. Collez une clé sk_live_… pour passer en production.' : 'Aucune clé enregistrée : les abonnements ne peuvent pas être payés.')),
+        cleSecrete('saspay_webhook_secret', 'Secret du webhook', 'Affiché une seule fois par SasPay à la création du webhook. Il sert à vérifier la signature de chaque notification reçue.'),
+        h('div', { class: 'param' }, h('div', { class: 'param-tete' }, h('label', {}, 'Adresse de notification (webhook) à créer dans SasPay → Webhooks')),
           h('div', { class: 'copie' }, h('code', {}, R.origine() + webhook),
-            h('button', { class: 'btn petit', type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(R.origine() + webhook).then(() => toast('Adresse copiée.')) }, 'Copier')))),
-      h('section', { class: 'carte' }, h('h2', {}, 'Paiement FedaPay'),
-        h('p', { class: 'aide' }, 'Ces clés se trouvent dans votre tableau de bord FedaPay, menu Paramètres → Clés API. Elles sont chiffrées avant d\'être enregistrées et ne sont plus jamais affichées.'),
-        champTexte('fedapay_public_key', 'Clé publique (pk_…)', 'Visible par les navigateurs : elle sert à ouvrir la fenêtre de paiement.'),
-        cleSecrete('fedapay_secret_key', 'Clé secrète (sk_…)', 'Utilisée uniquement par le serveur pour vérifier chaque paiement auprès de FedaPay.'),
-        cleSecrete('fedapay_webhook_secret', 'Secret du webhook (facultatif)', 'Le serveur revérifie de toute façon chaque transaction auprès de FedaPay.'),
-        h('div', { class: 'param' }, h('label', { class: 'case' }, sandboxFeda, 'Mode test (sandbox) — aucun vrai argent n\'est débité'),
-          h('small', {}, 'Décochez-le uniquement avec vos clés de production (pk_live_… / sk_live_…).')),
-        h('div', { class: 'param' }, h('div', { class: 'param-tete' }, h('label', {}, 'Adresse de notification (webhook) à saisir dans FedaPay')),
-          h('div', { class: 'copie' }, h('code', {}, R.origine() + webhookFeda),
-            h('button', { class: 'btn petit', type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(R.origine() + webhookFeda).then(() => toast('Adresse copiée.')) }, 'Copier')))),
+            h('button', { class: 'btn petit', type: 'button', onclick: () => navigator.clipboard && navigator.clipboard.writeText(R.origine() + webhook).then(() => toast('Adresse copiée.')) }, 'Copier')),
+          h('small', {}, 'Le paiement est aussi confirmé au retour du client sur le site : le webhook sert de filet de sécurité s\'il ferme son navigateur avant.'))),
       h('section', { class: 'carte' }, h('h2', {}, 'Abonnement'),
         entier('abonnement_prix', 'Prix mensuel (F CFA)', 'Formule mensuelle. Un changement s\'applique aux paiements suivants.'),
         entier('abonnement_jours', 'Durée mensuelle (jours)', 'Durée accordée par paiement mensuel.'),

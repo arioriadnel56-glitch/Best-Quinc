@@ -1,18 +1,20 @@
 'use strict';
-const crypto = require('node:crypto');
 const db = require('../lib/db');
+const { env } = require('../lib/env');
 const { HttpError, str, int } = require('../lib/http');
 const { auth, role, activeSubscription } = require('../lib/auth');
 const { limit } = require('../lib/ratelimit');
 const payments = require('../payments');
+const saspay = require('../payments/saspay');
 const settings = require('../lib/settings');
 const realtime = require('../lib/realtime');
 
-// Vérifie le paiement auprès de l'agrégateur puis active (ou prolonge) l'abonnement.
+// Interroge l'agrégateur sur CE paiement, puis active (ou prolonge) l'abonnement s'il est confirmé.
 // Idempotent : un paiement déjà confirmé n'ajoute pas une seconde période.
-async function finaliser({ paiementId, entrepriseId, reference }) {
+// Renvoie { deja_confirme } ou { en_attente: true } si le client n'a pas (encore) payé sur la page de l'agrégateur.
+async function finaliser({ paiementId, entrepriseId }) {
   const { rows } = await db.query(
-    `SELECT id, entreprise_id, agregateur, montant, statut, plan, jours FROM paiements
+    `SELECT id, entreprise_id, agregateur, montant, statut, plan, jours, reference_session FROM paiements
       WHERE id = $1${entrepriseId ? ' AND entreprise_id = $2' : ''}`,
     entrepriseId ? [paiementId, entrepriseId] : [paiementId],
   );
@@ -22,18 +24,15 @@ async function finaliser({ paiementId, entrepriseId, reference }) {
 
   const found = await payments.get(p.agregateur, true);
   if (!found) throw new HttpError(400, "Cet agrégateur n'est pas disponible.");
-  const v = await found.provider.verify(found.cfg, reference);
-  if (!v.ok) throw new HttpError(400, "Le paiement n'est pas confirmé par l'agrégateur.", { code: 'PAIEMENT_NON_CONFIRME' });
-  if (!(v.montant >= p.montant)) throw new HttpError(400, 'Le montant payé est inférieur au prix de l\'abonnement.');
-  // La transaction doit avoir été créée pour CE paiement : sinon n'importe qui pourrait présenter le numéro
-  // d'une transaction d'un autre client (ces numéros ne sont pas secrets) pour obtenir un abonnement gratuit.
-  if (Number.isInteger(v.paiementId)) {
-    if (v.paiementId !== p.id) throw new HttpError(400, 'Cette transaction correspond à un autre paiement.');
-  } else if (v.liaisonObligatoire) {
-    throw new HttpError(400, 'Cette transaction n\'est pas liée à ce paiement.');
-  } else {
-    console.warn(`Paiement ${p.id} (${p.agregateur}) : l'agrégateur n'a pas renvoyé l'identifiant du paiement, liaison non vérifiée.`);
+  // La confirmation part de NOTRE ligne de paiement (session créée par le serveur) : le navigateur ne fournit aucune référence,
+  // personne ne peut donc présenter la transaction d'un autre client pour obtenir un abonnement gratuit.
+  const v = await found.provider.verifierPaiement(found.cfg, p);
+  if (v.attente) return { deja_confirme: false, en_attente: true };
+  if (!v.ok) {
+    if (v.echec) throw new HttpError(400, 'Le paiement a échoué. Vous pouvez réessayer.', { code: 'PAIEMENT_NON_CONFIRME' });
+    return { deja_confirme: false, en_attente: true };
   }
+  if (!(v.montant >= p.montant)) throw new HttpError(400, 'Le montant payé est inférieur au prix de l\'abonnement.');
 
   try {
     await db.tx(async (q) => {
@@ -62,6 +61,34 @@ async function finaliser({ paiementId, entrepriseId, reference }) {
   return { deja_confirme: false };
 }
 
+// Adresse de retour après le paiement : celle de l'application qui a lancé le paiement, à condition qu'elle appartienne à ce déploiement
+// (PUBLIC_URL, frontends déclarés dans FRONTEND_ORIGIN, ou l'hôte qui a reçu la requête).
+function adresseRetour(ctx, brut, paiementId) {
+  let u;
+  try { u = new URL(String(brut || '')); } catch { throw new HttpError(400, 'Adresse de retour invalide.'); }
+  if (!/^https?:$/.test(u.protocol)) throw new HttpError(400, 'Adresse de retour invalide.');
+  const hotes = new Set(env.frontendOrigins.map((o) => new URL(o).host));
+  if (env.publicUrl) { try { hotes.add(new URL(env.publicUrl).host); } catch { /* ignoré */ } }
+  if (ctx.req.headers.host) hotes.add(String(ctx.req.headers.host));
+  if (!hotes.has(u.host)) throw new HttpError(400, 'Adresse de retour non autorisée.');
+  return `${u.origin}${u.pathname}?paiement=${paiementId}#/abonnement`;
+}
+
+// Filet de sécurité : les paiements récents de l'entreprise restés « non finalisés » sont revérifiés auprès de l'agrégateur
+// (navigateur fermé avant le retour, webhook non reçu). Meilleur effort : une erreur ici ne casse jamais la page.
+async function rattraper(entrepriseId) {
+  try {
+    const { rows } = await db.query(
+      `SELECT id FROM paiements WHERE entreprise_id = $1 AND statut = 'en_attente' AND reference_session IS NOT NULL
+          AND cree_le > now() - interval '3 days' ORDER BY id DESC LIMIT 3`,
+      [entrepriseId],
+    );
+    for (const r of rows) await finaliser({ paiementId: r.id, entrepriseId }).catch(() => {});
+  } catch (e) {
+    console.error('Rattrapage des paiements impossible :', e.message);
+  }
+}
+
 module.exports = function register(router) {
   router.get('/api/config', async () => {
     const { cfg, list } = await payments.enabled();
@@ -75,6 +102,7 @@ module.exports = function register(router) {
   });
 
   router.get('/api/abonnement', auth, async (ctx) => {
+    await rattraper(ctx.user.entreprise_id);
     const cfg = await settings.snapshot();
     const actif = await activeSubscription(ctx.user.entreprise_id);
     const { rows } = await db.query(
@@ -85,6 +113,7 @@ module.exports = function register(router) {
     return { actif, prix: cfg.prix, jours: cfg.jours, plans: Object.values(cfg.plans), paiements: rows };
   });
 
+  // Crée le paiement, puis la session de paiement hébergée chez l'agrégateur ; le navigateur est ensuite redirigé vers `checkout_url`.
   router.post('/api/abonnement/initier', auth, role('proprietaire'), async (ctx) => {
     await limit(`initier:${ctx.user.entreprise_id}`, 20, 3600 * 1000);
     const id = str(ctx.body.agregateur, 'agrégateur', { max: 20 });
@@ -98,67 +127,73 @@ module.exports = function register(router) {
       `INSERT INTO paiements (entreprise_id, agregateur, montant, plan, jours) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [ctx.user.entreprise_id, found.provider.id, plan.prix, plan.id, plan.jours],
     );
+    const paiement = { id: rows[0].id, entreprise_id: ctx.user.entreprise_id, montant: plan.prix };
+    let session;
+    try {
+      const retour = adresseRetour(ctx, ctx.body.retour, paiement.id);
+      session = await found.provider.creerSession(found.cfg, {
+        paiement,
+        libelle: `Abonnement Best-Quinca ${plan.label.toLowerCase()} (${plan.jours} jours)`,
+        retour,
+        client: { email: ctx.user.email, nom: ctx.user.nom_complet },
+      });
+    } catch (err) {
+      // Pas de session : le paiement n'ira nulle part, on le ferme pour ne pas laisser de ligne « non finalisée » trompeuse
+      await db.query("UPDATE paiements SET statut = 'echoue' WHERE id = $1", [paiement.id]);
+      throw err;
+    }
+    await db.query('UPDATE paiements SET reference_session = $1 WHERE id = $2', [session.id, paiement.id]);
     ctx.status = 201;
-    return { paiement_id: rows[0].id, montant: plan.prix, plan: plan.id, jours: plan.jours, agregateur: found.provider.id };
+    return { paiement_id: paiement.id, montant: plan.prix, plan: plan.id, jours: plan.jours, agregateur: found.provider.id, checkout_url: session.url };
   });
 
+  // Appelé au retour de la page de paiement. Le navigateur ne donne que l'identifiant de NOTRE paiement : tout le reste vient de l'agrégateur.
   router.post('/api/abonnement/confirmer', auth, role('proprietaire'), async (ctx) => {
     const paiementId = int(ctx.body.paiement_id, 'paiement', { min: 1 });
-    const reference = str(ctx.body.transaction_id, 'transaction', { max: 120 });
-    await limit(`confirmer:${ctx.user.entreprise_id}`, 30, 3600 * 1000);
-    await finaliser({ paiementId, entrepriseId: ctx.user.entreprise_id, reference });
-    return { abonnement: await activeSubscription(ctx.user.entreprise_id) };
+    await limit(`confirmer:${ctx.user.entreprise_id}`, 60, 3600 * 1000);
+    const r = await finaliser({ paiementId, entrepriseId: ctx.user.entreprise_id });
+    if (r.en_attente) ctx.status = 202;
+    return { en_attente: Boolean(r.en_attente), abonnement: await activeSubscription(ctx.user.entreprise_id) };
   });
 
-  // Notification serveur-à-serveur de KkiaPay : filet de sécurité si le navigateur est fermé avant la confirmation
-  router.post('/api/webhooks/kkiapay', async (ctx) => {
+  // Notification serveur-à-serveur de SasPay : filet de sécurité si le navigateur est fermé avant le retour.
+  // La signature prouve l'origine ; le contenu, lui, n'est jamais cru : seule la réponse de l'API SasPay, interrogée avec la clé secrète, fait foi.
+  router.post('/api/webhooks/saspay', async (ctx) => {
     await limit(`webhook:${ctx.ip}`, 120, 60 * 1000);
     const cfg = await settings.snapshot();
-    const attendu = Buffer.from(cfg.kkiapay.secret || '');
-    const recu = Buffer.from(String(ctx.req.headers['x-kkiapay-secret'] || ''));
-    if (!attendu.length) throw new HttpError(503, 'Webhook KkiaPay non configuré.');
-    if (attendu.length !== recu.length || !crypto.timingSafeEqual(attendu, recu)) throw new HttpError(401, 'Signature invalide.');
-
-    const reference = String(ctx.body.transactionId || '');
-    if (!reference) throw new HttpError(400, 'transactionId manquant.');
-    const found = await payments.get('kkiapay', true);
-    if (!found) throw new HttpError(503, 'KkiaPay indisponible.');
-    const v = await found.provider.verify(found.cfg, reference);
-    if (!v.ok) return { recu: true, ignore: 'transaction non réussie' };
-
-    const paiementId = parseInt(ctx.body.stateData || (v.brut && v.brut.stateData), 10);
-    if (!Number.isInteger(paiementId)) return { recu: true, ignore: 'paiement non identifié' };
-    try {
-      await finaliser({ paiementId, entrepriseId: null, reference });
-    } catch (err) {
-      if (err instanceof HttpError && err.status < 500) return { recu: true, ignore: err.message };
-      throw err;
+    if (!cfg.saspay.webhookSecret) throw new HttpError(503, 'Webhook SasPay non configuré.');
+    // Corps brut tel que reçu ; si l'hébergeur ne l'a livré qu'analysé, on le reconstruit (JSON compact)
+    const corps = ctx.req.rawBody ? ctx.req.rawBody.toString('utf8') : JSON.stringify(ctx.body || {});
+    const sig = saspay.verifierSignature(cfg.saspay.webhookSecret, {
+      signature: ctx.req.headers['x-webhook-signature'],
+      horodatage: ctx.req.headers['x-webhook-timestamp'],
+      corps,
+    });
+    if (!sig.ok) {
+      if (sig.raison === 'horodatage_perime' || sig.raison === 'horodatage_invalide' || sig.raison === 'en_tetes_manquants') throw new HttpError(400, 'Requête périmée ou incomplète.');
+      throw new HttpError(401, 'Signature invalide.');
     }
-    return { recu: true };
-  });
 
-  // Notification serveur-à-serveur de FedaPay (filet de sécurité si le navigateur est fermé avant la confirmation).
-  // On ne retient que le paiement dont l'identifiant a été transmis à la création de la transaction.
-  router.post('/api/webhooks/fedapay', async (ctx) => {
-    await limit(`webhook:${ctx.ip}`, 120, 60 * 1000);
-    const found = await payments.get('fedapay', true);
-    if (!found) throw new HttpError(503, 'FedaPay indisponible.');
-    // Pas de confiance dans le contenu reçu : seule la réponse de l'API FedaPay, interrogée avec la clé secrète, fait foi.
-    const entite = (ctx.body && (ctx.body.entity || ctx.body.object)) || {};
-    const reference = String(entite.id || ctx.body.id_transaction || '');
-    if (!reference) throw new HttpError(400, 'Transaction manquante.');
-    const v = await found.provider.verify(found.cfg, reference);
-    if (!v.ok) return { recu: true, ignore: 'transaction non approuvée' };
-    const meta = (v.brut && v.brut.custom_metadata) || {};
-    const paiementId = parseInt(meta.paiement_id, 10);
-    if (!Number.isInteger(paiementId)) return { recu: true, ignore: 'paiement non identifié' };
-    try {
-      await finaliser({ paiementId, entrepriseId: null, reference });
-    } catch (err) {
-      if (err instanceof HttpError && err.status < 500) return { recu: true, ignore: err.message };
-      throw err;
+    // Paiement visé : celui que nous avons mis dans les métadonnées de la session ; à défaut, tous les paiements SasPay récents en attente.
+    const data = (ctx.body && ctx.body.data) || {};
+    const meta = (data.metadata && typeof data.metadata === 'object') ? data.metadata : {};
+    const vise = Number.parseInt(meta.paiement_id, 10);
+    const { rows } = Number.isInteger(vise)
+      ? await db.query("SELECT id FROM paiements WHERE id = $1 AND agregateur = 'saspay' AND statut = 'en_attente'", [vise])
+      : await db.query(
+        `SELECT id FROM paiements WHERE agregateur = 'saspay' AND statut = 'en_attente' AND reference_session IS NOT NULL
+            AND cree_le > now() - interval '3 days' ORDER BY id DESC LIMIT 20`,
+      );
+    let traites = 0;
+    for (const r of rows) {
+      try {
+        const res = await finaliser({ paiementId: r.id, entrepriseId: null });
+        if (!res.en_attente) traites += 1;
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status < 500)) throw err;
+      }
     }
-    return { recu: true };
+    return { recu: true, traites };
   });
 };
 

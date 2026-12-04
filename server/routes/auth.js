@@ -12,6 +12,8 @@ const recovery = require('../lib/recovery');
 const realtime = require('../lib/realtime');
 const securite = require('../lib/securite');
 const conformite = require('../lib/conformite');
+const verifEmail = require('../lib/verification-email');
+const notifier = require('../lib/notifier');
 
 // Hash factice : on dépense le même temps de calcul quand l'utilisateur n'existe pas
 const DUMMY_HASH = `scrypt$${Buffer.alloc(16).toString('base64')}$${Buffer.alloc(64).toString('base64')}`;
@@ -40,11 +42,19 @@ module.exports = function register(router) {
     verifierMdp(pwd, [mail, base, nomComplet]);
     if (base.length < 3) throw new HttpError(400, "L'identifiant de l'espace doit contenir au moins 3 lettres ou chiffres.");
 
+    // La confirmation par e-mail exige un service d'envoi : on refuse AVANT de créer quoi que ce soit s'il n'est pas configuré
+    const verif = verifEmail.actif();
+    if (verif && !notifier.emailConfigure()) {
+      throw new HttpError(503, "La création d'espace est momentanément indisponible (envoi d'e-mails non configuré). Contactez l'administrateur de la plateforme.");
+    }
+
     const hash = await hashPassword(pwd);
     const code = recovery.genererCode();
     const { essaiJours } = await settings.snapshot();
 
     const out = await db.tx(async (q) => {
+      // Un espace créé il y a plus de 30 minutes et jamais confirmé libère son identifiant
+      await verifEmail.purgerNonConfirmes(q, { slug: base });
       let slug = base;
       for (let i = 2; ; i++) {
         const ex = await q('SELECT 1 FROM entreprises WHERE slug = $1', [slug]);
@@ -60,9 +70,10 @@ module.exports = function register(router) {
       const e = ent.rows[0];
       await q('INSERT INTO pwa_configs (entreprise_id, nom_app) VALUES ($1, $2)', [e.id, nom.slice(0, 100)]);
       const usr = await q(
-        `INSERT INTO utilisateurs (entreprise_id, nom_complet, email, mot_de_passe_hash, role, code_recuperation_hash)
-         VALUES ($1, $2, $3, $4, 'proprietaire', $5) RETURNING id, nom_complet, email, role`,
-        [e.id, nomComplet, mail, hash, recovery.empreinte(code)],
+        `INSERT INTO utilisateurs (entreprise_id, nom_complet, email, mot_de_passe_hash, role, code_recuperation_hash, email_verifie_le)
+         VALUES ($1, $2, $3, $4, 'proprietaire', $5, ${verif ? 'NULL' : 'now()'}) RETURNING id, nom_complet, email, role`,
+        // Avec confirmation par e-mail, le code de récupération n'est créé (et affiché) qu'une fois l'adresse confirmée
+        [e.id, nomComplet, mail, hash, verif ? null : recovery.empreinte(code)],
       );
 
       // Preuve de ce qui a été accepté : version du texte et date, sans adresse IP
@@ -80,13 +91,73 @@ module.exports = function register(router) {
           [e.id, essaiJours],
         );
       }
-      return { e, u: usr.rows[0] };
+      const codeMail = verif ? await verifEmail.creerCode(q, usr.rows[0].id) : null;
+      return { e, u: usr.rows[0], codeMail };
     });
+
+    if (verif) {
+      const envoi = await verifEmail.envoyerCode({ a: mail, nom: nomComplet.split(' ')[0], code: out.codeMail });
+      if (!envoi.ok) {
+        // Rien n'a été confirmé : on retire l'espace pour que la personne puisse réessayer proprement
+        await db.query('DELETE FROM entreprises WHERE id = $1', [out.e.id]);
+        throw new HttpError(502, "Impossible d'envoyer le code de confirmation à cette adresse e-mail. Vérifiez-la, puis réessayez.");
+      }
+      ctx.status = 201;
+      return { verification_requise: true, email: mail, entreprise: { nom: out.e.nom, slug: out.e.slug }, expire_minutes: verifEmail.VALIDITE_MIN };
+    }
 
     realtime.publierAdmins('entreprise.nouvelle', { nom: out.e.nom });
     ctx.status = 201;
     // Le code de récupération n'est affiché qu'une seule fois
     return { token: token(out.u.id), entreprise: { nom: out.e.nom, slug: out.e.slug }, utilisateur: out.u, code_recuperation: code };
+  });
+
+  // Confirmation de l'adresse e-mail : le bon code ouvre l'espace (jeton + code de récupération, affiché une seule fois)
+  router.post('/api/entreprises/verifier-email', async (ctx) => {
+    const slug = str(ctx.body.slug, 'espace', { max: 60 }).toLowerCase();
+    const mail = email(ctx.body.email);
+    const saisi = str(ctx.body.code, 'code', { max: 20 }).replace(/\s/g, '');
+    await limit(`verif:${ctx.ip}|${slug}|${mail}`, 10, 15 * 60 * 1000);
+    await limit(`verif-ip:${ctx.ip}`, 60, 15 * 60 * 1000);
+    if (!/^\d{6}$/.test(saisi)) throw new HttpError(400, 'Le code comporte 6 chiffres.');
+
+    const { rows } = await db.query(
+      `SELECT u.id, u.actif, e.statut, e.id AS entreprise_id, e.nom, e.slug
+         FROM utilisateurs u JOIN entreprises e ON e.id = u.entreprise_id
+        WHERE e.slug = $1 AND u.email = $2 AND u.email_verifie_le IS NULL`,
+      [slug, mail],
+    );
+    const u = rows[0];
+    // Compte inconnu, déjà confirmé ou désactivé : même refus que pour un mauvais code
+    if (!u || !u.actif || u.statut !== 'actif') throw new HttpError(400, 'Code incorrect ou expiré. Vérifiez votre e-mail ou demandez un nouveau code.');
+    await verifEmail.verifierCode((text, params) => db.query(text, params), u.id, saisi);
+
+    const neuf = recovery.genererCode();
+    await db.query('UPDATE utilisateurs SET email_verifie_le = now(), code_recuperation_hash = $2 WHERE id = $1', [u.id, recovery.empreinte(neuf)]);
+    await securite.enregistrerConnexion({ type_compte: 'entreprise', compte_id: u.id, entreprise_id: u.entreprise_id, email: mail, evenement: 'connexion', motif: 'email_confirme', ctx });
+    realtime.publierAdmins('entreprise.nouvelle', { nom: u.nom });
+    return { token: token(u.id), entreprise: { nom: u.nom, slug: u.slug }, code_recuperation: neuf };
+  });
+
+  // Nouveau code de confirmation (au plus un par minute, cinq par heure). Réponse identique que le compte existe ou non.
+  router.post('/api/entreprises/renvoyer-code', async (ctx) => {
+    const slug = str(ctx.body.slug, 'espace', { max: 60 }).toLowerCase();
+    const mail = email(ctx.body.email);
+    await limit(`renvoi:${ctx.ip}|${slug}|${mail}`, 5, 15 * 60 * 1000);
+    await limit(`renvoi-ip:${ctx.ip}`, 30, 3600 * 1000);
+    const { rows } = await db.query(
+      `SELECT u.id, u.nom_complet, u.actif, e.statut
+         FROM utilisateurs u JOIN entreprises e ON e.id = u.entreprise_id
+        WHERE e.slug = $1 AND u.email = $2 AND u.email_verifie_le IS NULL`,
+      [slug, mail],
+    );
+    const u = rows[0];
+    if (u && u.actif && u.statut === 'actif') {
+      const code = await verifEmail.creerCode((text, params) => db.query(text, params), u.id);
+      const envoi = await verifEmail.envoyerCode({ a: mail, nom: String(u.nom_complet).split(' ')[0], code });
+      if (!envoi.ok) throw new HttpError(502, "Impossible d'envoyer l'e-mail pour le moment. Réessayez dans un instant.");
+    }
+    return { ok: true, message: 'Si un espace en attente existe pour cette adresse, un nouveau code vient d\'être envoyé.' };
   });
 
   // Informations publiques pour personnaliser l'écran de connexion
@@ -113,7 +184,7 @@ module.exports = function register(router) {
     await limit(`login-cible:${slug}|${mail}`, 30, 15 * 60 * 1000);
 
     const { rows } = await db.query(
-      `SELECT u.id, u.entreprise_id, u.mot_de_passe_hash, u.actif, u.bloque_jusqua, e.statut
+      `SELECT u.id, u.entreprise_id, u.mot_de_passe_hash, u.actif, u.bloque_jusqua, u.email_verifie_le, e.statut
          FROM utilisateurs u JOIN entreprises e ON e.id = u.entreprise_id
         WHERE e.slug = $1 AND u.email = $2`,
       [slug, mail],
@@ -127,6 +198,11 @@ module.exports = function register(router) {
     if (!u.actif || u.statut !== 'actif') await echec('compte_desactive');
     // Blocage temporaire décidé par l'administrateur de sécurité
     if (u.bloque_jusqua && new Date(u.bloque_jusqua) > new Date()) await echec('compte_bloque', 'Compte temporairement bloqué pour raison de sécurité. Contactez le support.');
+    // Adresse e-mail jamais confirmée (null) : seule la personne qui a donné le bon mot de passe le sait, puis elle saisit son code
+    if (u.email_verifie_le === null) {
+      await securite.enregistrerConnexion({ type_compte: 'entreprise', compte_id: u.id, entreprise_id: u.entreprise_id, email: mail, evenement: 'echec', motif: 'email_non_confirme', ctx });
+      throw new HttpError(403, 'Confirmez votre adresse e-mail pour ouvrir votre espace : saisissez le code reçu par e-mail.', { code: 'EMAIL_NON_VERIFIE' });
+    }
     await securite.enregistrerConnexion({ type_compte: 'entreprise', compte_id: u.id, entreprise_id: u.entreprise_id, email: mail, evenement: 'connexion', ctx });
     return { token: token(u.id) };
   });

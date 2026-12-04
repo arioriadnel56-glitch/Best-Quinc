@@ -46,8 +46,10 @@ function readJson(req, limit = 2.5 * 1024 * 1024) {
     });
     req.on('end', () => {
       if (!size) return resolve({});
+      // Corps brut conservé tel que reçu : la signature des webhooks (SasPay) se calcule dessus, pas sur le JSON ré-écrit
+      req.rawBody = Buffer.concat(chunks);
       try {
-        const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const v = JSON.parse(req.rawBody.toString('utf8'));
         resolve(v && typeof v === 'object' ? v : {});
       } catch {
         reject(new HttpError(400, 'Corps de requête JSON invalide.'));

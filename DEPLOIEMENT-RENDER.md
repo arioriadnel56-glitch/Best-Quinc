@@ -51,7 +51,7 @@ Dans **Environment** du service, **supprimez `SUPERADMIN_PASSWORD`** (le compte 
 2. Renseignez `PUBLIC_URL=https://www.votre-domaine.bj` dans **Environment**, puis redéployez. Sans cela, l'adresse `onrender.com` est utilisée dans les liens de factures.
 
 ## 7. Paiements et Play Store
-1. `/admin` → **Paramètres** : saisissez les clés **de production** KkiaPay et FedaPay, décochez « mode test », puis copiez les adresses de webhook (avec votre domaine) dans chaque tableau de bord d'agrégateur.
+1. `/admin` → **Paramètres** : saisissez la clé **de production** SasPay (`sk_live_…`) et le secret du webhook, puis copiez l'adresse du webhook (avec votre domaine) dans chaque tableau de bord d'agrégateur.
 2. Application Android : `PLAYSTORE.md` (variables `ANDROID_*` à ajouter dans Environment).
 
 ## 8. Sauvegardes

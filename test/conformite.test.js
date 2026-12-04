@@ -213,14 +213,13 @@ test('bandeau cookies : trois choix identiques, rien de coché d\'avance, 6 mois
   assert.doesNotMatch(js, /checked: true(?!, disabled: true)/, 'seule la case « nécessaire » est cochée, et verrouillée');
 });
 
-test('paiement : les scripts KkiaPay et FedaPay ne sont chargés qu\'après l\'accord explicite de l\'utilisateur', () => {
+test('paiement : SasPay n\'est contacté qu\'après l\'accord explicite de l\'utilisateur, par redirection (aucun script tiers)', () => {
   const js = lire('public', 'assets', 'app.js');
-  for (const [nom, hote] of [['KkiaPay', 'cdn.kkiapay.me'], ['FedaPay', 'cdn.fedapay.com']]) {
-    const i = js.indexOf(`BQConsent.exiger('paiement', '${nom}')`);
-    assert.ok(i > 0, `${nom} : accord demandé`);
-    assert.ok(js.indexOf(hote) > i, `${nom} : le script n'est ajouté qu'après la demande d'accord`);
-  }
-  assert.doesNotMatch(js.replace(/s\.src = 'https:\/\/cdn\.(kkiapay\.me|fedapay\.com)[^']*'/g, ''), /cdn\.(kkiapay|fedapay)/);
+  const i = js.indexOf("BQConsent.exiger('paiement', 'SasPay')");
+  assert.ok(i > 0, 'accord demandé');
+  assert.ok(js.indexOf('location.assign(init.checkout_url)') > i, 'la redirection n\'a lieu qu\'après la demande d\'accord');
+  assert.doesNotMatch(js, /cdn\.(kkiapay|fedapay)/, 'plus aucun script de paiement tiers');
+  assert.doesNotMatch(js, /createElement\('script'\)[\s\S]{0,200}saspay/i, 'aucun script SasPay chargé dans la page');
   const html = lire('server', 'templates', 'app.html');
   assert.ok(html.indexOf('consentement.js') < html.indexOf('/assets/app.js'), 'gestionnaire chargé avant l\'application');
   assert.match(lire('server', 'templates', 'sw.template.js'), /consentement\.js/);

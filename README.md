@@ -48,7 +48,7 @@ Une fois connecté, retirez `SUPERADMIN_PASSWORD` de la configuration.
 - *Vue d'ensemble* : entreprises, abonnements actifs, revenus du mois et des 6 derniers mois.
 - *Entreprises* : recherche, suspension/réactivation (une entreprise suspendue ne peut plus se connecter ni ouvrir son application), **offrir des jours** d'abonnement.
 - *Paiements* : les 200 derniers, filtrables par état.
-- *Paramètres* : **clés API** KkiaPay (publique, privée, **secrète**) et FedaPay (publique, secrète), mode test, adresses de webhook à copier chez chaque agrégateur, prix et durée des formules **mensuelle** et **annuelle**, jours d'essai.
+- *Paramètres* : **clé API SasPay** (`sk_test_…` ou `sk_live_…`) et secret du webhook, adresse du webhook à copier chez SasPay, prix et durée des formules **mensuelle** et **annuelle**, jours d'essai.
 - *Mon compte* : changement de mot de passe.
 
 **Sécurité des clés** : les clés secrètes sont chiffrées (AES-256-GCM) avant d'être écrites en base ; la clé de chiffrement est dérivée de `JWT_SECRET`.
@@ -61,20 +61,16 @@ Les valeurs du fichier `.env` ne servent plus que de secours quand rien n'est en
 
 - Sans abonnement actif, toutes les fonctions métier répondent « 402 » ; seul le propriétaire accède à la page *Abonnement*.
 - Deux formules : **mensuelle 5 000 F CFA / 30 jours** et **annuelle 50 000 F CFA / 365 jours** (soit 10 000 F CFA d'économie). Prix et durées se règlent dans Paramètres. Un paiement réussi ajoute la durée de la formule choisie (à la suite de la période en cours s'il en reste).
-- Deux agrégateurs seulement : **KkiaPay** et **FedaPay**.
-- Le serveur **vérifie toujours le paiement auprès de l'agrégateur** avant d'activer quoi que ce soit ; une transaction ne peut servir qu'une fois.
+- Un seul agrégateur : **SasPay** (Mobile Money et carte). Tout paiement de la plateforme passe par lui.
+- Le serveur **vérifie toujours le paiement auprès de SasPay** avant d'activer quoi que ce soit ; un paiement SasPay ne peut servir qu'une fois.
 
-### KkiaPay
-1. Dans `/admin` → Paramètres, saisir les clés publique, privée et secrète (tableau de bord KkiaPay → Développeurs) et laisser le mode test coché pour les essais.
-2. **Avant la mise en production**, validez la liaison : faites un paiement de test dans l'application, notez l'identifiant de transaction, puis
-   `node scripts/verifier-kkiapay.js <transactionId>` — il doit afficher « Paiement confirmé ».
-3. Webhook (filet de sécurité si le client ferme son navigateur) : copier l'adresse affichée dans Paramètres vers le tableau de bord KkiaPay.
-
-### FedaPay
-1. Dans `/admin` → Paramètres, saisir la clé publique (`pk_…`) et la clé secrète (`sk_…`) du tableau de bord FedaPay (Paramètres → Clés API). Laisser le mode test coché pour les essais.
-2. La fenêtre de paiement est le widget officiel `checkout.js` ; le serveur redemande ensuite la transaction à l'API FedaPay avec la clé secrète et n'active l'abonnement que si elle est **approuvée** pour le bon montant.
-3. Webhook (filet de sécurité si le client ferme son navigateur) : copier l'adresse affichée dans Paramètres vers FedaPay (événement « transaction approuvée »).
-4. ⚠️ Cette intégration n'a pas pu être testée contre l'API réelle de FedaPay ici (pas d'accès réseau) : faites un paiement en mode test avant la mise en production.
+### SasPay (https://docs.saspay.me)
+1. Dans `/admin` → Paramètres, saisir la **clé API secrète** (SasPay → Développeur). `sk_test_…` = sandbox (aucun vrai argent), `sk_live_…` = production : l'environnement se déduit de la clé, il n'y a pas de case « mode test » à gérer.
+2. Fonctionnement : le propriétaire choisit sa formule et clique sur « Payer » ; le serveur crée une **session de paiement** SasPay (`POST /checkout-sessions/`, montant en XOF, frais SasPay à la charge du payeur) et le navigateur est **redirigé** vers la page de paiement SasPay. Au retour (`?paiement=…`), le serveur retrouve la session, le paiement qui lui est rattaché, et le vérifie (`GET /payments/{id}/verify/`) : l'abonnement n'est activé que si le statut est `SUCCESS` et si le montant net reçu couvre le prix de la formule.
+3. Webhook (filet de sécurité si le client ferme son navigateur avant le retour) : dans SasPay → Webhooks, créer un webhook vers l'adresse affichée dans Paramètres (`…/api/webhooks/saspay`), puis coller le **secret du webhook** dans Paramètres. Chaque notification est vérifiée par sa signature (HMAC-SHA256 de `horodatage.corps`, tolérance 5 minutes) et son contenu n'est jamais cru : le serveur redemande toujours l'état du paiement à l'API SasPay.
+4. Les paiements restés « non finalisés » sont aussi revérifiés à chaque ouverture de la page Abonnement (3 jours), même sans webhook.
+5. Contrôle de la liaison : `node scripts/verifier-saspay.js <identifiant-du-paiement-SasPay>` affiche le statut et le montant net d'un paiement de test.
+6. ⚠️ Faites un paiement de test avec une clé `sk_test_…` avant la mise en production.
 
 ## Ventes à crédit et remboursements
 
@@ -109,7 +105,7 @@ Chaque suppression demande une confirmation qui explique ce qui disparaît et ce
 **Principe** : une première visite avec internet suffit. L'application garde alors sur l'appareil la liste des produits (sans les prix d'achat) et la session. Ensuite, même sans réseau, elle s'ouvre et la caisse fonctionne.
 
 **Ce qui marche sans internet** : ouvrir l'application installée, vendre, dessiner la facture en image (télécharger, imprimer, partager l'image), consulter les ventes en attente.
-**Ce qui demande internet** : tableau de bord, produits, stock, équipe, abonnement, historique des ventes, paiement KkiaPay, envoi WhatsApp par lien, import CSV. Ces pages l'expliquent clairement et restent grisées dans le menu.
+**Ce qui demande internet** : tableau de bord, produits, stock, équipe, abonnement, historique des ventes, paiement SasPay, envoi WhatsApp par lien, import CSV. Ces pages l'expliquent clairement et restent grisées dans le menu.
 
 **Fonctionnement d'une vente hors connexion**
 - Elle reçoit une référence provisoire (`HL-0001`…) et une facture immédiate. Le stock affiché baisse tout de suite (les ventes en attente sont déduites).
@@ -224,7 +220,7 @@ Le fichier `railway.json` règle le démarrage (`npm start`), le contrôle de sa
    - `PUBLIC_URL` = `https://${{RAILWAY_PUBLIC_DOMAIN}}` (ou votre domaine personnalisé).
 5. **Settings → Networking → Generate Domain** pour obtenir l'adresse publique, puis *Redeploy*.
 6. Ouvrir `https://<votre-domaine>/admin`, se connecter, puis **supprimer `SUPERADMIN_PASSWORD`**.
-7. Mettre à jour l'adresse du webhook dans le tableau de bord KkiaPay.
+7. Mettre à jour l'adresse du webhook dans le tableau de bord SasPay.
 
 Ne mettez pas de base PostgreSQL Railway en plus : la base est chez Neon. Gardez **une seule réplique** (le temps réel vit dans le processus). Pour contrôler que les WebSocket passent : dans l'application, ouvrez deux appareils sur la même entreprise, faites une vente sur l'un, le propriétaire reçoit « Nouvelle vente n°… » sur l'autre.
 
@@ -244,7 +240,7 @@ Vercel ne peut pas garder une connexion ouverte : le temps réel y est désactiv
    - `SUPERADMIN_EMAIL` et `SUPERADMIN_PASSWORD` (10 caractères minimum) pour créer le super admin au premier appel ;
    - `PUBLIC_URL` (facultatif) : l'adresse finale du site, ex. `https://best-quinca.vercel.app`.
 3. *Deploy*. Au premier appel, les tables sont créées automatiquement (verrou anti-concurrence). Ouvrir `/admin`, se connecter, **puis supprimer `SUPERADMIN_PASSWORD`** de Vercel et redéployer.
-4. KkiaPay : renseigner les clés dans `/admin → Paramètres` et **mettre à jour l'adresse du webhook** dans le tableau de bord KkiaPay (nouvelle adresse Vercel, affichée dans Paramètres).
+4. SasPay : renseigner la clé et le secret du webhook dans `/admin → Paramètres` et **mettre à jour l'adresse du webhook** dans le tableau de bord SasPay (nouvelle adresse Vercel, affichée dans Paramètres).
 
 **Ce qui change par rapport à un serveur classique**
 - Chaque requête peut tomber sur une instance différente : la limitation de tentatives (connexion, récupération, etc.) est donc **comptée en base** (table `limites_requetes`) et non plus en mémoire.
@@ -256,7 +252,7 @@ Vercel ne peut pas garder une connexion ouverte : le temps réel y est désactiv
 
 **Reprendre les données de Render** (si l'ancienne base contient déjà des entreprises) :
 `pg_dump "<ancienne DATABASE_URL>" --no-owner --no-acl | psql "<DATABASE_URL Neon>"`
-Gardez le **même `JWT_SECRET`** que sur Render, sinon les clés KkiaPay enregistrées dans `/admin` seront illisibles (à ressaisir) et tous les utilisateurs seront déconnectés.
+Gardez le **même `JWT_SECRET`** que sur Render, sinon les clés SasPay enregistrées dans `/admin` seront illisibles (à ressaisir) et tous les utilisateurs seront déconnectés.
 
 **Impossible d'entrer dans `/admin` ?** Dans l'ordre :
 1. Les variables ajoutées sur Vercel ne comptent qu'après un **nouveau déploiement** (*Deployments → ⋯ → Redeploy*).

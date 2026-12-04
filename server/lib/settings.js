@@ -10,19 +10,9 @@ const { HttpError } = require('./http');
 const TTL_MS = 15000;
 
 const DEFS = {
-  kkiapay_public_key: { type: 'texte', secret: false, label: 'clé publique KkiaPay' },
-  kkiapay_private_key: { type: 'texte', secret: true, label: 'clé privée KkiaPay' },
-  kkiapay_secret: { type: 'texte', secret: true, label: 'clé secrète KkiaPay' },
-  kkiapay_sandbox: { type: 'bool', label: 'mode test KkiaPay' },
-  fedapay_public_key: { type: 'texte', secret: false, label: 'clé publique FedaPay' },
-  fedapay_secret_key: { type: 'texte', secret: true, label: 'clé secrète FedaPay' },
-  fedapay_webhook_secret: { type: 'texte', secret: true, label: 'secret du webhook FedaPay' },
-  fedapay_sandbox: { type: 'bool', label: 'mode test FedaPay' },
-  // CinetPay : intégration prévue (clés conservées chiffrées, adaptateur de paiement à venir)
-  cinetpay_site_id: { type: 'texte', secret: false, label: 'identifiant du site CinetPay' },
-  cinetpay_api_key: { type: 'texte', secret: true, label: 'clé API CinetPay' },
-  cinetpay_secret_key: { type: 'texte', secret: true, label: 'clé secrète CinetPay' },
-  cinetpay_sandbox: { type: 'bool', label: 'mode test CinetPay' },
+  // SasPay (https://docs.saspay.me) : clé API secrète (sk_test_… / sk_live_…) et secret de signature des webhooks
+  saspay_api_key: { type: 'texte', secret: true, label: 'clé API secrète SasPay', motif: /^sk_(test|live)_[A-Za-z0-9_-]{6,}$/, erreurMotif: 'La clé API SasPay doit commencer par sk_test_ (sandbox) ou sk_live_ (production). Retrouvez-la dans SasPay, section Développeur.' },
+  saspay_webhook_secret: { type: 'texte', secret: true, label: 'secret du webhook SasPay' },
   abonnement_prix: { type: 'entier', min: 100, max: 10000000, defaut: 5000, label: "prix de l'abonnement mensuel" },
   abonnement_jours: { type: 'entier', min: 1, max: 366, defaut: 30, label: "durée de l'abonnement mensuel (jours)" },
   abonnement_prix_annuel: { type: 'entier', min: 100, max: 100000000, defaut: 50000, label: "prix de l'abonnement annuel" },
@@ -31,18 +21,8 @@ const DEFS = {
 };
 
 const envFallback = () => ({
-  kkiapay_public_key: env.kkiapay.publicKey,
-  kkiapay_private_key: env.kkiapay.privateKey,
-  kkiapay_secret: env.kkiapay.secret,
-  kkiapay_sandbox: String(env.kkiapay.sandbox),
-  fedapay_public_key: env.fedapay.publicKey,
-  fedapay_secret_key: env.fedapay.secretKey,
-  fedapay_webhook_secret: env.fedapay.webhookSecret,
-  fedapay_sandbox: String(env.fedapay.sandbox),
-  cinetpay_site_id: process.env.CINETPAY_SITE_ID || '',
-  cinetpay_api_key: process.env.CINETPAY_API_KEY || '',
-  cinetpay_secret_key: process.env.CINETPAY_SECRET_KEY || '',
-  cinetpay_sandbox: 'true',
+  saspay_api_key: env.saspay.apiKey,
+  saspay_webhook_secret: env.saspay.webhookSecret,
   abonnement_prix: String(env.price),
   abonnement_jours: String(env.days),
   abonnement_prix_annuel: String(env.priceAnnual),
@@ -116,18 +96,11 @@ async function snapshot() {
   const g = (k) => resoudre(m, k).valeur;
   const entier = (k) => { const n = parseInt(g(k), 10); return Number.isFinite(n) ? n : DEFS[k].defaut; };
   return {
-    kkiapay: {
-      publicKey: g('kkiapay_public_key') || '',
-      privateKey: g('kkiapay_private_key') || '',
-      secret: g('kkiapay_secret') || '',
-      sandbox: g('kkiapay_sandbox') !== 'false',
-    },
-    fedapay: {
-      publicKey: g('fedapay_public_key') || '',
-      secretKey: g('fedapay_secret_key') || '',
-      webhookSecret: g('fedapay_webhook_secret') || '',
-      sandbox: g('fedapay_sandbox') !== 'false',
-    },
+    saspay: (() => {
+      const apiKey = g('saspay_api_key') || '';
+      // sk_live_… = production ; toute autre clé (sk_test_…) = sandbox, jamais de transaction réelle
+      return { apiKey, webhookSecret: g('saspay_webhook_secret') || '', sandbox: !apiKey.startsWith('sk_live_') };
+    })(),
     prix: entier('abonnement_prix'),
     jours: entier('abonnement_jours'),
     prixAnnuel: entier('abonnement_prix_annuel'),
@@ -177,6 +150,7 @@ function normaliser(k, v) {
   if (s.length < 6 || s.length > 300 || /\s/.test(s)) {
     throw new HttpError(400, `La ${def.label} semble invalide (6 à 300 caractères, sans espace). Recopiez-la telle qu'affichée par le fournisseur.`);
   }
+  if (def.motif && !def.motif.test(s)) throw new HttpError(400, def.erreurMotif || `La ${def.label} semble invalide.`);
   return s;
 }
 

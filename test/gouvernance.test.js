@@ -326,47 +326,44 @@ test('résiliation : brouillon, puis soumission explicite ; clôture = suspensio
 });
 
 // ---------------------------------------------------------------- Finance : agrégateurs, dépenses, relances
-test('agrégateurs : les clés ne sont jamais renvoyées en clair, chiffrées à l\'écriture, limitées à leur fournisseur', async () => {
-  const stockes = new Map([['kkiapay_private_key', settings.encrypt('tsk_PRIVEE_TRES_SECRETE_123')], ['kkiapay_public_key', 'pk_PUBLIQUE_123']]);
+test('agrégateurs : les clés ne sont jamais renvoyées en clair, chiffrées à l\'écriture, limitées à SasPay', async () => {
+  const stockes = new Map([['saspay_api_key', settings.encrypt('sk_live_TRES_SECRETE_123')], ['saspay_webhook_secret', settings.encrypt('whsec_TRES_SECRET_456')]]);
   joue(FIN, { extra: async (sql, params) => {
-    if (sql.includes('FROM payment_providers ORDER')) return { rows: [{ code: 'kkiapay', libelle: 'KkiaPay', actif: true }, { code: 'cinetpay', libelle: 'CinetPay', actif: false }] };
+    if (sql.includes('FROM payment_providers ORDER')) return { rows: [{ code: 'saspay', libelle: 'SasPay', actif: true }] };
     if (sql.includes('INSERT INTO plateforme_parametres')) { stockes.set(params[0], params[1]); return { rows: [] }; }
     if (sql.includes('FROM plateforme_parametres')) return { rows: [...stockes].map(([cle, valeur]) => ({ cle, valeur })) };
     return null;
   } });
   const txt = await (await appel('GET', '/api/admin/finance/agregateurs')).text();
-  assert.ok(!txt.includes('TRES_SECRETE')); assert.match(txt, /••••/); assert.ok(txt.includes('pk_PUBLIQUE_123'));
-  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/kkiapay/cles', { valeurs: { fedapay_secret_key: 'sk_live_123456789' } })).status, 400);
-  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/cinetpay/cles', { valeurs: { abonnement_prix: 1 } })).status, 400);
-  const r = await appel('PUT', '/api/admin/finance/agregateurs/cinetpay/cles', { valeurs: { cinetpay_api_key: 'cle-cinetpay-0123456789' } });
-  assert.equal(r.status, 200);
-  assert.ok(String(stockes.get('cinetpay_api_key')).startsWith('enc1:'));
-  const journal = JSON.stringify(ecritures(/INSERT INTO audit_journal/).map((c) => c.params));
-  assert.ok(!journal.includes('cle-cinetpay-0123456789'));
+  assert.ok(!txt.includes('TRES_SECRET')); assert.match(txt, /••••/);
+  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/saspay/cles', { valeurs: { abonnement_prix: 1 } })).status, 400, 'champ étranger au fournisseur');
+  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/kkiapay/cles', { valeurs: { kkiapay_secret: 'ancien-fournisseur-123' } })).status, 404, 'anciens agrégateurs retirés');
+  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/cinetpay/cles', { valeurs: { cinetpay_api_key: 'ancien-fournisseur-123' } })).status, 404);
 });
 
-test('agrégateurs : l\'administrateur financier dépose une demande d\'activation ; CinetPay non activable (adaptateur à venir)', async () => {
+test('agrégateurs : l\'administrateur financier dépose une demande d\'activation ; le Super admin l\'applique', async () => {
   joue(FIN, { extra: async (sql) => (sql.includes('INSERT INTO subscription_management_requests') ? { rows: [{ id: 50, type: 'agregateur', statut: 'en_attente', resume: 'x' }] } : null) });
-  const r = await appel('POST', '/api/admin/finance/agregateurs/fedapay/activation', { actif: false });
+  const r = await appel('POST', '/api/admin/finance/agregateurs/saspay/activation', { actif: false });
   assert.equal(r.status, 202); assert.equal((await r.json()).applique, false);
   assert.equal(ecritures(/UPDATE payment_providers SET actif/).length, 0);
-  assert.equal((await appel('POST', '/api/admin/finance/agregateurs/cinetpay/activation', { actif: true })).status, 400);
+  assert.equal((await appel('POST', '/api/admin/finance/agregateurs/fedapay/activation', { actif: true })).status, 404, 'FedaPay n\'existe plus');
   calls.length = 0;
   joue(SUPER);
-  assert.equal((await (await appel('POST', '/api/admin/finance/agregateurs/fedapay/activation', { actif: false })).json()).applique, true);
+  assert.equal((await (await appel('POST', '/api/admin/finance/agregateurs/saspay/activation', { actif: false })).json()).applique, true);
   assert.equal(ecritures(/UPDATE payment_providers SET actif/).length, 1);
 });
 
 test('un fournisseur désactivé n\'est plus proposé, mais la confirmation d\'un paiement déjà engagé reste possible', async () => {
-  const stockes = new Map([['kkiapay_public_key', 'pk_123456'], ['kkiapay_private_key', settings.encrypt('tpk_123456')]]);
+  const stockes = new Map([['saspay_api_key', settings.encrypt('sk_test_123456789')]]);
   setHandler(async (sql) => {
-    if (sql.includes('FROM payment_providers')) return { rows: [{ code: 'kkiapay', actif: false }] };
+    if (sql.includes('FROM payment_providers')) return { rows: [{ code: 'saspay', actif: false }] };
     if (sql.includes('FROM plateforme_parametres')) return { rows: [...stockes].map(([cle, valeur]) => ({ cle, valeur })) };
     return { rows: [] };
   });
   assert.equal((await payments.enabled()).list.length, 0);
-  assert.equal(await payments.get('kkiapay'), null);
-  assert.ok(await payments.get('kkiapay', true));
+  assert.equal(await payments.get('saspay'), null);
+  assert.ok(await payments.get('saspay', true));
+  assert.equal(await payments.get('kkiapay', true), null, 'les anciens agrégateurs ne sont plus pris en charge');
 });
 
 test('dépenses : un engagement important attend le Super admin ; une petite dépense est validée tout de suite', async () => {
@@ -427,7 +424,7 @@ test('planificateur externe : /api/cron/relances exige le secret', async () => {
 });
 
 test('factures et reçus : PDF valide, reçu refusé tant que le paiement n\'est pas réussi', async () => {
-  const p = (statut) => ({ id: 12, agregateur: 'kkiapay', plan: 'mensuel', jours: 30, reference_transaction: 'TX1', montant: 5000, statut, cree_le: '2026-11-01', confirme_le: '2026-11-01', nom: 'Mawu', email: 'm@m.fr', telephone: '97000000', ifu: null });
+  const p = (statut) => ({ id: 12, agregateur: 'saspay', plan: 'mensuel', jours: 30, reference_transaction: 'TX1', montant: 5000, statut, cree_le: '2026-11-01', confirme_le: '2026-11-01', nom: 'Mawu', email: 'm@m.fr', telephone: '97000000', ifu: null });
   joue(FIN, { extra: async (sql) => (sql.includes('FROM paiements p JOIN entreprises e') ? { rows: [p('reussi')] } : null) });
   const r = await appel('GET', '/api/admin/finance/paiements/12/document?type=recu');
   assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/pdf');
@@ -588,15 +585,15 @@ test('clés de paiement : un fournisseur ACTIF ne peut être reconfiguré que pa
     if (sql.includes('FROM plateforme_parametres')) return { rows: [] };
     return null;
   };
-  const corps = { valeurs: { kkiapay_public_key: 'pk_nouvelle_123456' } };
+  const corps = { valeurs: { saspay_api_key: 'sk_live_nouvelle_123456' } };
   joue(FIN, { extra: extra(true) });
-  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/kkiapay/cles', corps)).status, 403);
+  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/saspay/cles', corps)).status, 403);
   assert.equal(ecritures(/INSERT INTO plateforme_parametres/).length, 0);
   joue(FIN, { extra: extra(false) });
-  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/kkiapay/cles', corps)).status, 200);
+  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/saspay/cles', corps)).status, 200);
   calls.length = 0;
   joue(SUPER, { extra: extra(true) });
-  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/kkiapay/cles', corps)).status, 200);
+  assert.equal((await appel('PUT', '/api/admin/finance/agregateurs/saspay/cles', corps)).status, 200);
 });
 
 test('dépenses : fractionner un gros engagement en petites dépenses ne contourne pas le seuil', async () => {

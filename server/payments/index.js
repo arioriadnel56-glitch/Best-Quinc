@@ -1,8 +1,8 @@
 'use strict';
 const settings = require('../lib/settings');
 const db = require('../lib/db');
-// Agrégateurs opérationnels : KkiaPay et FedaPay (CinetPay : clés enregistrables, adaptateur à venir)
-const providers = [require('./kkiapay'), require('./fedapay')];
+// Un seul agrégateur : SasPay. Tout paiement de la plateforme passe par lui.
+const providers = [require('./saspay')];
 
 // Agrégateurs désactivés par l'administration (table payment_providers). En cas de problème de lecture, on ne bloque pas les paiements.
 async function desactives() {

@@ -1,6 +1,6 @@
 {
   "name": "best-quinca",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Best-Quinca — gestion de quincaillerie multi-entreprises (SaaS + PWA par entreprise)",
   "private": true,
   "main": "server/index.js",

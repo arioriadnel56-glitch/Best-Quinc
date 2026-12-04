@@ -48,6 +48,8 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.erreur || "L'inscription a échoué.");
+      // Confirmation de l'adresse e-mail : un code à 6 chiffres vient d'être envoyé, l'espace s'ouvre après sa saisie
+      if (data.verification_requise) { afficherVerification(data); return; }
       localStorage.setItem(`bq:${data.entreprise.slug}:token`, data.token);
       sessionStorage.setItem(`bq:${data.entreprise.slug}:code`, data.code_recuperation);
       location.href = `/app/${data.entreprise.slug}/#/bienvenue`;
@@ -56,6 +58,50 @@
       btn.disabled = false;
     }
   });
+
+  // Écran de saisie du code reçu par e-mail (remplace le formulaire d'inscription)
+  function afficherVerification({ email, entreprise, expire_minutes: minutes }) {
+    const el = (tag, attrs, ...kids) => { const n = document.createElement(tag); Object.assign(n, attrs || {}); n.append(...kids.filter(Boolean)); return n; };
+    const champ = el('input', { name: 'code', required: true, maxLength: 6, inputMode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]{6}', placeholder: '123456' });
+    const err = el('p', { className: 'erreur', role: 'alert' });
+    const info = el('p', { className: 'aide', role: 'status' });
+    const btn = el('button', { className: 'btn primaire gros', type: 'submit' }, 'Confirmer mon adresse');
+    const renvoi = el('button', { className: 'lien-btn', type: 'button' }, 'Renvoyer le code');
+    const retour = el('button', { className: 'lien-btn', type: 'button' }, 'Modifier mon adresse e-mail');
+    retour.addEventListener('click', () => location.reload());
+    renvoi.addEventListener('click', async () => {
+      err.textContent = ''; info.textContent = ''; renvoi.disabled = true;
+      try {
+        const r = await fetch(R.url('/api/entreprises/renvoyer-code'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: entreprise.slug, email }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.erreur || "Envoi impossible pour l'instant.");
+        info.textContent = 'Un nouveau code vient d\'être envoyé.';
+      } catch (e) { err.textContent = e instanceof TypeError ? 'Pas de connexion à internet. Réessayez.' : e.message; }
+      setTimeout(() => { renvoi.disabled = false; }, 30000);
+    });
+    const form = el('form', { className: 'carte', noValidate: true },
+      el('h2', {}, 'Confirmez votre adresse e-mail'),
+      el('p', {}, `Un code à 6 chiffres a été envoyé à ${email}. Il est valable ${minutes || 15} minutes. Pensez à regarder dans vos courriers indésirables.`),
+      el('label', { className: 'champ' }, el('span', {}, 'Code reçu par e-mail'), champ),
+      err, info, btn, renvoi, retour);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      err.textContent = ''; btn.disabled = true;
+      try {
+        const r = await fetch(R.url('/api/entreprises/verifier-email'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: entreprise.slug, email, code: champ.value }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.erreur || 'Confirmation impossible.');
+        localStorage.setItem(`bq:${d.entreprise.slug}:token`, d.token);
+        sessionStorage.setItem(`bq:${d.entreprise.slug}:code`, d.code_recuperation);
+        location.href = `/app/${d.entreprise.slug}/#/bienvenue`;
+      } catch (ex) {
+        err.textContent = ex instanceof TypeError ? 'Pas de connexion à internet. Réessayez.' : ex.message;
+        btn.disabled = false;
+      }
+    });
+    formIns.replaceWith(form);
+    champ.focus();
+  }
 
   document.getElementById('form-acces').addEventListener('submit', (e) => {
     e.preventDefault();

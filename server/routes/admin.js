@@ -271,11 +271,15 @@ module.exports = function register(router) {
   });
 
   // ---- Paramètres ----
-  router.get('/api/admin/parametres', rbac.exiger('parametres.lire'), async () => ({
-    parametres: await settings.describe(),
-    webhook_kkiapay: '/api/webhooks/kkiapay',
-    webhook_fedapay: '/api/webhooks/fedapay',
-  }));
+  router.get('/api/admin/parametres', rbac.exiger('parametres.lire'), async () => {
+    const cfg = await settings.snapshot();
+    return {
+      parametres: await settings.describe(),
+      webhook_saspay: '/api/webhooks/saspay',
+      // Mode déduit de la clé enregistrée : sk_live_… = production, sk_test_… = sandbox
+      saspay_mode: cfg.saspay.apiKey ? (cfg.saspay.sandbox ? 'sandbox' : 'production') : null,
+    };
+  });
 
   router.put('/api/admin/parametres', rbac.exiger('parametres.ecrire'), async (ctx) => {
     const valeurs = ctx.body.valeurs && typeof ctx.body.valeurs === 'object' && !Array.isArray(ctx.body.valeurs) ? ctx.body.valeurs : {};

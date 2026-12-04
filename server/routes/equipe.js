@@ -25,8 +25,8 @@ module.exports = function register(router) {
     const r = str(ctx.body.role, 'rôle', { max: 20 });
     if (!ROLES.includes(r)) throw new HttpError(400, 'Rôle invalide.');
     const { rows } = await db.query(
-      `INSERT INTO utilisateurs (entreprise_id, nom_complet, email, mot_de_passe_hash, role, mdp_temporaire)
-       VALUES ($1, $2, $3, $4, $5, true) RETURNING id, nom_complet, email, role, actif`,
+      `INSERT INTO utilisateurs (entreprise_id, nom_complet, email, mot_de_passe_hash, role, mdp_temporaire, email_verifie_le)
+       VALUES ($1, $2, $3, $4, $5, true, now()) RETURNING id, nom_complet, email, role, actif`,
       [ctx.user.entreprise_id, nom, mail, await hashPassword(pwd), r],
     );
     ctx.status = 201;

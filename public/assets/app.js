@@ -530,6 +530,8 @@
           localStorage.setItem(TOKEN_KEY, r.token);
           await demarrer();
         } catch (err) {
+          // Adresse e-mail jamais confirmée : saisie du code reçu par e-mail
+          if (err.code === 'EMAIL_NON_VERIFIE') { afficherConfirmationEmail(mail.value.trim().toLowerCase()); return; }
           erreur.textContent = err.message;
           btn.disabled = false;
         }
@@ -544,6 +546,40 @@
       h('button', { class: 'lien-btn', type: 'button', onclick: afficherRecuperation }, 'Mot de passe oublié ?'));
     root.replaceChildren(h('main', { class: 'centre' }, form,
       h('p', { class: 'aide centre-txt' }, h('a', { href: '/' }, h('img', { class: 'logo-pied-app', src: '/assets/marque/best-quinca.png', alt: 'Best-Quinca Hardware' }), 'Best-Quinca'), ' — créer un autre espace')));
+  }
+
+  // ---------- Confirmation de l'adresse e-mail ----------
+  function afficherConfirmationEmail(adresse) {
+    const erreur = h('p', { class: 'erreur', role: 'alert' });
+    const info = h('p', { class: 'aide', role: 'status' });
+    const code = h('input', { type: 'text', required: true, maxlength: '6', inputmode: 'numeric', autocomplete: 'one-time-code', name: 'code', placeholder: '123456' });
+    const btn = h('button', { class: 'btn primaire', type: 'submit' }, 'Confirmer mon adresse');
+    const renvoi = h('button', { class: 'lien-btn', type: 'button',
+      onclick: async () => {
+        erreur.textContent = ''; info.textContent = ''; renvoi.disabled = true;
+        try { await api('/entreprises/renvoyer-code', { method: 'POST', body: { slug: SLUG, email: adresse } }); info.textContent = 'Un nouveau code vient d\'être envoyé.'; } catch (e) { erreur.textContent = e.message; }
+        setTimeout(() => { renvoi.disabled = false; }, 30000);
+      } }, 'Renvoyer le code');
+    const form = h('form', { class: 'carte connexion', novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        erreur.textContent = ''; btn.disabled = true;
+        try {
+          const r = await api('/entreprises/verifier-email', { method: 'POST', body: { slug: SLUG, email: adresse, code: code.value } });
+          state.token = r.token;
+          localStorage.setItem(TOKEN_KEY, r.token);
+          sessionStorage.setItem(`bq:${SLUG}:code`, r.code_recuperation);
+          location.hash = '#/bienvenue';
+          await demarrer();
+        } catch (err) { erreur.textContent = err.message; btn.disabled = false; }
+      } },
+      h('h1', {}, 'Confirmez votre adresse e-mail'),
+      h('p', { class: 'aide' }, `Saisissez le code à 6 chiffres envoyé à ${adresse} (valable 15 minutes, regardez aussi les courriers indésirables).`),
+      champ('Code reçu par e-mail', code),
+      erreur, info, btn, renvoi,
+      h('button', { class: 'lien-btn', type: 'button', onclick: afficherConnexion }, 'Retour à la connexion'));
+    root.replaceChildren(h('main', { class: 'centre' }, form));
+    code.focus();
   }
 
   // ---------- Récupération du mot de passe ----------
@@ -2250,79 +2286,40 @@
   };
 
   // ---------- Abonnement ----------
-  function kkiapay(init, cfg) {
-    const charger = () => (window.BQConsent ? window.BQConsent.exiger('paiement', 'KkiaPay') : Promise.resolve()).then(() => new Promise((resolve, reject) => {
-      if (window.openKkiapayWidget) return resolve();
-      const s = document.createElement('script');
-      s.src = 'https://cdn.kkiapay.me/k.js';
-      s.onload = resolve;
-      s.onerror = () => reject(new Error('Impossible de charger KkiaPay. Vérifiez votre connexion.'));
-      document.head.append(s);
-    }));
-    return charger().then(() => new Promise((resolve, reject) => {
-      const ajouterEcouteur = (evt, fn) => (window.addKkiapayListener ? window.addKkiapayListener(evt, fn) : (evt === 'success' ? window.addSuccessListener(fn) : window.addFailedListener(fn)));
-      const retirer = (evt, fn) => { if (window.removeKkiapayListener) window.removeKkiapayListener(evt, fn); };
-      const ok = (r) => { retirer('success', ok); retirer('failed', ko); resolve(r.transactionId); };
-      const ko = () => { retirer('success', ok); retirer('failed', ko); reject(new Error('Paiement annulé ou refusé.')); };
-      ajouterEcouteur('success', ok);
-      ajouterEcouteur('failed', ko);
-      window.openKkiapayWidget({
-        amount: init.montant,
-        key: cfg.publicKey,
-        api_key: cfg.publicKey,
-        sandbox: cfg.sandbox,
-        email: state.user.email,
-        name: state.user.nom_complet,
-        data: String(init.paiement_id),
-        theme: getComputedStyle(document.documentElement).getPropertyValue('--marque').trim() || '#3E5C76',
-      });
-    }));
-  }
-
-  // FedaPay : widget checkout.js (clé publique seulement ; la confirmation est revérifiée par le serveur)
-  function fedapay(init, cfg) {
-    const charger = () => (window.BQConsent ? window.BQConsent.exiger('paiement', 'FedaPay') : Promise.resolve()).then(() => new Promise((resolve, reject) => {
-      if (window.FedaPay) return resolve();
-      const s = document.createElement('script');
-      s.src = 'https://cdn.fedapay.com/checkout.js?v=1.1.7';
-      s.onload = resolve;
-      s.onerror = () => reject(new Error('Impossible de charger FedaPay. Vérifiez votre connexion.'));
-      document.head.append(s);
-    }));
-    return charger().then(() => new Promise((resolve, reject) => {
-      const widget = window.FedaPay.init({
-        public_key: cfg.publicKey,
-        environment: cfg.sandbox ? 'sandbox' : 'live',
-        transaction: {
-          amount: init.montant,
-          description: `Abonnement Best-Quinca (${init.plan})`,
-          custom_metadata: { paiement_id: init.paiement_id },
-        },
-        customer: { email: state.user.email, lastname: state.user.nom_complet },
-        onComplete(resp) {
-          const t = resp && resp.transaction;
-          if (resp && resp.reason === window.FedaPay.CHECKOUT_COMPLETED && t && t.id) resolve(String(t.id));
-          else reject(new Error('Paiement annulé ou refusé.'));
-        },
-      });
-      widget.open();
-    }));
-  }
-
+  // Paiement SasPay : le serveur crée la session, le navigateur est redirigé vers la page de paiement hébergée par SasPay,
+  // puis revient ici (?paiement=…). Aucune clé de paiement n'existe côté navigateur.
   async function payer(agregateur, plan, btn) {
     await agir(btn, async () => {
-      const init = await api('/abonnement/initier', { method: 'POST', body: { agregateur: agregateur.id, plan } });
-      let reference;
-      if (agregateur.id === 'kkiapay') reference = await kkiapay(init, agregateur.config);
-      else if (agregateur.id === 'fedapay') reference = await fedapay(init, agregateur.config);
-      else throw new Error('Ce moyen de paiement n\'est pas pris en charge.');
-      toast('Paiement reçu, vérification en cours…');
-      await api('/abonnement/confirmer', { method: 'POST', body: { paiement_id: init.paiement_id, transaction_id: reference } });
-      await chargerSession();
-      majPastille();
-      toast('Abonnement activé. Merci !');
-      location.hash = '#/tableau';
+      if (window.BQConsent) await window.BQConsent.exiger('paiement', 'SasPay');
+      const init = await api('/abonnement/initier', {
+        method: 'POST',
+        body: { agregateur: agregateur.id, plan, retour: location.origin + location.pathname },
+      });
+      if (!init.checkout_url) throw new Error('La page de paiement n\'est pas disponible. Réessayez dans un instant.');
+      toast('Redirection vers la page de paiement sécurisée…');
+      location.assign(init.checkout_url);
     });
+  }
+
+  // Retour de la page SasPay : on demande au serveur de vérifier le paiement auprès de SasPay (quelques tentatives, le temps que l'opérateur confirme)
+  async function suivreRetour(paiementId) {
+    toast('Paiement reçu, vérification en cours…');
+    for (let i = 0; i < 12; i++) {
+      try {
+        const r = await api('/abonnement/confirmer', { method: 'POST', body: { paiement_id: paiementId } });
+        if (!r.en_attente) {
+          await chargerSession();
+          majPastille();
+          toast('Abonnement activé. Merci !');
+          return true;
+        }
+      } catch (e) {
+        if (e.code === 'PAIEMENT_NON_CONFIRME' || (e.status && e.status < 500 && e.status !== 429)) { toast(e.message, 'erreur'); return false; }
+      }
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+    toast('Paiement en cours de vérification. Votre abonnement s\'activera automatiquement dès que SasPay l\'aura confirmé.');
+    return false;
   }
 
   VUES.abonnement = async (vue) => {
@@ -2337,12 +2334,18 @@
             : h('p', { class: 'erreur-msg' }, 'Votre abonnement est inactif : la caisse, le stock et les ventes sont suspendus.'),
           h('p', { class: 'aide' }, 'La gestion de l\'abonnement n\'est pas disponible dans cette application. Elle se fait depuis votre compte Best-Quinca, sur un navigateur.')));
     }
+    // Retour de la page de paiement : l'adresse porte l'identifiant de NOTRE paiement (?paiement=12), à vérifier avant d'afficher l'état
+    const retour = new URLSearchParams(location.search).get('paiement');
+    if (retour && /^\d+$/.test(retour)) {
+      try { history.replaceState(null, '', location.pathname + '#/abonnement'); } catch { /* ignoré */ }
+      if (await suivreRetour(parseInt(retour, 10))) { location.hash = '#/tableau'; return; }
+    }
     const [abo, cfg] = await Promise.all([api('/abonnement'), api('/config')]);
     state.config = cfg;
     state.abonnement = abo.actif;
     majPastille();
     const STATUTS = { reussi: 'Réussi', en_attente: 'Non finalisé', echoue: 'Échoué' };
-    const AGREGATEURS = { kkiapay: 'KkiaPay', fedapay: 'FedaPay' };
+    const AGREGATEURS = { saspay: 'SasPay', kkiapay: 'KkiaPay (ancien)', fedapay: 'FedaPay (ancien)' };
     const PLANS = { mensuel: 'Mensuel', annuel: 'Annuel' };
     const plans = cfg.plans || [];
     const mensuel = plans.find((p) => p.id === 'mensuel');

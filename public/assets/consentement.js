@@ -1,5 +1,5 @@
 // Bandeau cookies et gestion des consentements.
-// Principes : aucun cookie n'est posé par Best-Quinca ; la seule catégorie facultative est « service de paiement tiers » (KkiaPay, FedaPay),
+// Principes : aucun cookie n'est posé par Best-Quinca ; la seule catégorie facultative est « service de paiement tiers » (SasPay),
 // chargée uniquement après accord. Refuser est aussi simple qu'accepter, rien n'est coché d'avance, le choix dure 6 mois et se retire à tout moment.
 (() => {
   'use strict';
@@ -64,7 +64,7 @@
     const choisir = (v) => { ecrire(v); fermer(); };
     const boite = el('div', { class: 'bq-cookies-boite' },
       el('h2', { id: 'bq-ck-titre' }, 'Vos choix sur les cookies'),
-      el('p', {}, 'Best-Quinca ne dépose aucun cookie publicitaire et n\'utilise aucun outil de mesure d\'audience. Votre navigateur garde seulement ce qui sert à vous connecter et à travailler sans réseau. Si vous payez en ligne, un service de paiement tiers (KkiaPay ou FedaPay) sera chargé : choisissez ici si vous l\'autorisez.'),
+      el('p', {}, 'Best-Quinca ne dépose aucun cookie publicitaire et n\'utilise aucun outil de mesure d\'audience. Votre navigateur garde seulement ce qui sert à vous connecter et à travailler sans réseau. Si vous payez en ligne, vous serez redirigé vers la page du service de paiement tiers SasPay : choisissez ici si vous l\'autorisez.'),
       el('p', {}, el('a', { href: '/cookies' }, 'Détail des cookies'), ' · ', el('a', { href: '/confidentialite' }, 'Confidentialité')),
       el('div', { class: 'bq-cookies-actions' },
         el('button', { class: 'bq-btn', type: 'button', onclick: () => choisir(false) }, 'Tout refuser'),
@@ -84,7 +84,7 @@
       el('h2', { id: 'bq-ck-titre' }, 'Gérer mes cookies'),
       el('p', {}, 'Vous pouvez changer d\'avis à tout moment. Votre choix est mémorisé 6 mois dans ce navigateur.'),
       el('div', { class: 'bq-categorie' }, caseNecessaire, el('div', {}, el('label', { for: 'bq-ck-nec' }, 'Nécessaire'), el('small', {}, 'Connexion, travail hors-ligne, mémorisation de ce choix. Toujours actif : le service ne fonctionne pas sans. Aucun cookie.'))),
-      el('div', { class: 'bq-categorie' }, casePaiement, el('div', {}, el('label', { for: 'bq-ck-pay' }, 'Services de paiement (KkiaPay, FedaPay)'), el('small', {}, 'Chargés seulement quand vous payez. Ces services sont indépendants de Best-Quinca et peuvent utiliser leurs propres cookies. Si vous refusez, le paiement en ligne reste impossible tant que vous ne les autorisez pas.'))),
+      el('div', { class: 'bq-categorie' }, casePaiement, el('div', {}, el('label', { for: 'bq-ck-pay' }, 'Service de paiement (SasPay)'), el('small', {}, 'Chargés seulement quand vous payez. Ces services sont indépendants de Best-Quinca et peuvent utiliser leurs propres cookies. Si vous refusez, le paiement en ligne reste impossible tant que vous ne les autorisez pas.'))),
       el('p', {}, el('a', { href: '/cookies' }, 'Politique cookies')),
       el('div', { class: 'bq-cookies-actions' },
         el('button', { class: 'bq-btn', type: 'button', onclick: () => { ecrire(false); fermer(); } }, 'Tout refuser'),

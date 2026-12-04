@@ -517,11 +517,15 @@ CREATE TABLE IF NOT EXISTS payment_providers (
   modifie_le   TIMESTAMPTZ NOT NULL DEFAULT now(),
   modifie_par  INT
 );
+-- SasPay est l'unique agrégateur : tout paiement de la plateforme passe par lui.
 INSERT INTO payment_providers (code, libelle, actif) VALUES
-  ('kkiapay', 'KkiaPay', true),
-  ('fedapay', 'FedaPay', true),
-  ('cinetpay', 'CinetPay', false)
+  ('saspay', 'SasPay', true)
 ON CONFLICT (code) DO NOTHING;
+-- Anciens agrégateurs retirés (leurs paiements passés restent dans « paiements » pour la comptabilité et les documents)
+DELETE FROM payment_providers WHERE code IN ('kkiapay', 'fedapay', 'cinetpay');
+-- Identifiant de la session de paiement hébergée chez SasPay : lie la ligne de paiement à la session créée par le serveur
+ALTER TABLE paiements ADD COLUMN IF NOT EXISTS reference_session VARCHAR(120);
+CREATE INDEX IF NOT EXISTS paiements_session_idx ON paiements (reference_session) WHERE reference_session IS NOT NULL;
 
 -- Demandes soumises au Super admin (prolongation, tarif, activation d'un fournisseur, engagement, départs, résiliation)
 CREATE TABLE IF NOT EXISTS subscription_management_requests (
@@ -624,3 +628,29 @@ CREATE TABLE IF NOT EXISTS consentements (
   cree_le       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS consentements_ent_idx ON consentements (entreprise_id, type, cree_le DESC);
+
+-- ---------------------------------------------------------------
+-- Confirmation de l'adresse e-mail à la création d'un espace (code à 6 chiffres envoyé par e-mail)
+-- email_verifie_le NULL = adresse jamais confirmée : connexion refusée tant que le code n'est pas saisi.
+-- Les comptes déjà existants sont considérés comme confirmés (une seule fois, au moment où la colonne est créée).
+-- ---------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'utilisateurs' AND column_name = 'email_verifie_le'
+  ) THEN
+    ALTER TABLE utilisateurs ADD COLUMN email_verifie_le TIMESTAMPTZ;
+    UPDATE utilisateurs SET email_verifie_le = now();
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS verifications_email (
+  id             SERIAL PRIMARY KEY,
+  utilisateur_id INT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+  code_hash      VARCHAR(64) NOT NULL,
+  expire_le      TIMESTAMPTZ NOT NULL,
+  tentatives     INT NOT NULL DEFAULT 0,
+  cree_le        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS verifications_email_user_idx ON verifications_email (utilisateur_id, cree_le DESC);

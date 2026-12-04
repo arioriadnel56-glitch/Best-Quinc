@@ -50,7 +50,7 @@ Tableau de bord → **Connect** → utilisez le **Session pooler** (port 5432 su
 Le domaine public doit pointer vers **Cloudflare Pages**, jamais vers Render. ⚠ Si votre domaine actuel pointe vers Render, le changer a deux conséquences : (a) chaque appareil devra se reconnecter (les sessions sont liées à l'adresse du site) ; (b) **les ventes en attente sur un appareil ne peuvent pas passer d'une adresse à l'autre** : faites envoyer toutes les ventes en attente (l'indicateur de connexion ne doit plus afficher « à envoyer ») avant de basculer. Si vous gardez l'adresse `*.pages.dev`, rien de tout cela ne vous concerne.
 
 ## 5. Autres services à repointer
-- **Webhooks KkiaPay / FedaPay** : ils doivent viser le **serveur** (Render), pas le site. L'écran `/admin → Paramètres` affiche désormais la bonne adresse (celle de l'API).
+- **Webhook SasPay** : ils doivent viser le **serveur** (Render), pas le site. L'écran `/admin → Paramètres` affiche désormais la bonne adresse (celle de l'API).
 - **Application Android (Play Store)** : `assetlinks.json` est servi par le site ; l'adresse de départ de l'application doit être celle du site.
 
 ## 6. Ce qui a changé pour les utilisateurs

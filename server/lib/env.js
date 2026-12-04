@@ -57,24 +57,22 @@ const env = {
   },
   // Gouvernance : relances par e-mail (API Resend), tâches planifiées, seuils de validation, durée de conservation des données
   email: {
+    // resend (défaut) ou brevo
+    fournisseur: (process.env.EMAIL_PROVIDER || 'resend').trim().toLowerCase(),
     apiKey: process.env.EMAIL_API_KEY || '',
     from: (process.env.EMAIL_FROM || '').trim(),
   },
+  // Confirmation de l'adresse e-mail à la création d'un espace (code à 6 chiffres). Exige EMAIL_API_KEY et EMAIL_FROM.
+  verificationEmail: bool(process.env.EMAIL_VERIFICATION, true),
   cronSecret: process.env.CRON_SECRET || '',
   relancesAuto: bool(process.env.RELANCES_AUTO, true),
   seuilEngagement: num(process.env.SEUIL_ENGAGEMENT, 100000),
   conservationAns: Math.max(1, num(process.env.CONSERVATION_ANS, 5)),
-  kkiapay: {
-    publicKey: process.env.KKIAPAY_PUBLIC_KEY || '',
-    privateKey: process.env.KKIAPAY_PRIVATE_KEY || '',
-    secret: process.env.KKIAPAY_SECRET || '',
-    sandbox: bool(process.env.KKIAPAY_SANDBOX, true),
-  },
-  fedapay: {
-    publicKey: process.env.FEDAPAY_PUBLIC_KEY || '',
-    secretKey: process.env.FEDAPAY_SECRET_KEY || '',
-    webhookSecret: process.env.FEDAPAY_WEBHOOK_SECRET || '',
-    sandbox: bool(process.env.FEDAPAY_SANDBOX, true),
+  // SasPay : seul agrégateur de paiement. Clé secrète sk_test_… (sandbox) ou sk_live_… (production) ; l'environnement se déduit de la clé.
+  // Facultatif ici : les valeurs se saisissent normalement dans l'espace super admin (/admin → Paramètres).
+  saspay: {
+    apiKey: (process.env.SASPAY_API_KEY || '').trim(),
+    webhookSecret: (process.env.SASPAY_WEBHOOK_SECRET || '').trim(),
   },
 };
 

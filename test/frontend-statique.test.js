@@ -96,7 +96,8 @@ test('en-têtes : CSP du serveur + adresse du backend autorisée, sans script en
   const h = lire('_headers');
   const csp = /Content-Security-Policy: (.*)/.exec(h)[1];
   assert.match(csp, /connect-src 'self' https:\/\/api\.exemple\.test /);
-  assert.match(csp, /script-src 'self' https:\/\/cdn\.kkiapay\.me/);
+  assert.match(csp, /script-src 'self'(;|$)/);
+  assert.ok(!/kkiapay|fedapay/.test(csp), 'plus aucun hôte de paiement tiers dans la CSP');
   assert.ok(!/script-src[^;]*unsafe-inline/.test(csp));
   assert.match(h, /\/sponsor\/\*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer/);
 });

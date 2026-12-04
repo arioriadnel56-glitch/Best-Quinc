@@ -146,7 +146,7 @@
       const l = await api(`/finance/agregateurs/${p.code}/transactions`);
       A.modale(`Transactions — ${p.libelle}`, ui.tableau(['Date', 'Entreprise', 'Référence', 'Montant', 'État'], l.map((t) => [t.cree_le, t.entreprise, t.reference_transaction ? h('span', { class: 'mono' }, t.reference_transaction) : '—', fcfa(t.montant), ui.puce({ reussi: 'Réussi', en_attente: 'Non finalisé', echoue: 'Échoué' }[t.statut] || t.statut, t.statut === 'reussi' ? 'ok' : t.statut === 'echoue' ? 'alerte' : '')]), { vide: 'Aucune transaction.', num: [3] }), { large: true });
     }
-    remplacer(vue, h('h1', {}, 'Agrégateurs de paiement'), h('p', { class: 'aide' }, 'KkiaPay et FedaPay sont opérationnels. CinetPay : les clés peuvent déjà être préparées, l\'adaptateur de paiement reste à développer. L\'activation d\'un fournisseur est soumise à l\'autorisation du Super administrateur.'), zone);
+    remplacer(vue, h('h1', {}, 'Agrégateurs de paiement'), h('p', { class: 'aide' }, 'SasPay est le seul agrégateur de la plateforme : tout paiement d\'abonnement passe par lui. L\'activation ou la désactivation est soumise à l\'autorisation du Super administrateur.'), zone);
     await charger();
   };
 

@@ -45,7 +45,7 @@ function documentPdf(type, p, e) {
   const ligne = (k, v) => { pdf.texte(X, y, k, { taille: 9, gras: true, couleur: [0.31, 0.37, 0.42] }); pdf.texte(X + 130, y, v, { taille: 10, max: 330 }); y += 18; };
   const STATUTS = { reussi: 'Payé', en_attente: 'En attente de paiement', echoue: 'Échoué' };
   ligne('Statut', STATUTS[p.statut] || p.statut);
-  ligne('Moyen de paiement', p.agregateur === 'fedapay' ? 'FedaPay' : p.agregateur === 'kkiapay' ? 'KkiaPay' : String(p.agregateur));
+  ligne('Moyen de paiement', p.agregateur === 'saspay' ? 'SasPay' : p.agregateur === 'fedapay' ? 'FedaPay' : p.agregateur === 'kkiapay' ? 'KkiaPay' : String(p.agregateur));
   if (p.reference_transaction) ligne('Référence transaction', String(p.reference_transaction));
 
   pdf.trait(X, 760, L - X, 760);

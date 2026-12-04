@@ -100,15 +100,17 @@ test('le secrétaire ne peut pas créer de produit ni voir l\'équipe', async ()
   const h = { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' };
   assert.equal((await fetch(`${srv.base}/api/produits`, { method: 'POST', headers: h, body: JSON.stringify({ nom: 'x', prix_vente: 1 }) })).status, 403);
   assert.equal((await fetch(`${srv.base}/api/utilisateurs`, { headers: h })).status, 403);
-  assert.equal((await fetch(`${srv.base}/api/abonnement/initier`, { method: 'POST', headers: h, body: JSON.stringify({ agregateur: 'kkiapay' }) })).status, 403);
+  assert.equal((await fetch(`${srv.base}/api/abonnement/initier`, { method: 'POST', headers: h, body: JSON.stringify({ agregateur: 'saspay' }) })).status, 403);
 });
 
-test('webhook KkiaPay refusé sans secret configuré ou mauvais secret', async () => {
-  const res = await fetch(`${srv.base}/api/webhooks/kkiapay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-kkiapay-secret': 'faux' }, body: '{}' });
+test('webhook SasPay refusé sans secret configuré ou sans signature valide', async () => {
+  const res = await fetch(`${srv.base}/api/webhooks/saspay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-webhook-signature': 'faux', 'x-webhook-timestamp': String(Math.floor(Date.now() / 1000)) }, body: '{}' });
   assert.ok([401, 503].includes(res.status));
+  const ancien = await fetch(`${srv.base}/api/webhooks/kkiapay`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(ancien.status, 404, 'les webhooks des anciens agrégateurs n\'existent plus');
 });
 
-test('KkiaPay et FedaPay absents de /api/config tant que non configurés ; deux formules', async () => {
+test('SasPay absent de /api/config tant que non configuré ; deux formules', async () => {
   const c = await (await fetch(`${srv.base}/api/config`)).json();
   assert.equal(c.prix, 5000);
   assert.deepEqual(c.plans.map((p) => [p.id, p.prix, p.jours]), [['mensuel', 5000, 30], ['annuel', 50000, 365]]);

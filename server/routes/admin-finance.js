@@ -10,10 +10,9 @@ const settings = require('../lib/settings');
 const demandes = require('../lib/demandes');
 const { documentPdf } = require('../lib/pdf-abonnement');
 
+// SasPay : seul agrégateur de la plateforme
 const PROVIDERS = {
-  kkiapay: { operationnel: true, cles: ['kkiapay_public_key', 'kkiapay_private_key', 'kkiapay_secret', 'kkiapay_sandbox'] },
-  fedapay: { operationnel: true, cles: ['fedapay_public_key', 'fedapay_secret_key', 'fedapay_webhook_secret', 'fedapay_sandbox'] },
-  cinetpay: { operationnel: false, cles: ['cinetpay_site_id', 'cinetpay_api_key', 'cinetpay_secret_key', 'cinetpay_sandbox'] },
+  saspay: { operationnel: true, cles: ['saspay_api_key', 'saspay_webhook_secret'] },
 };
 
 // Revenus encaissés et dépenses de fonctionnement, mois par mois (dépenses récurrentes réparties sur les mois couverts)

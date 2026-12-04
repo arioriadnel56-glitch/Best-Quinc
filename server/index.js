@@ -70,13 +70,13 @@ function notFoundPage(res, message = 'Page introuvable.') {
 
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' https://cdn.kkiapay.me https://cdn.fedapay.com",
+  "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   // Images : uniquement celles de l'application (logos, factures stockés en base). Pas d'image distante = aucune adresse IP de visiteur envoyée à un tiers.
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  "connect-src 'self' ws: wss: https://*.kkiapay.me https://*.fedapay.com",
-  "frame-src https://*.kkiapay.me https://*.fedapay.com",
+  "connect-src 'self' ws: wss:",
+  "frame-src 'none'",
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",

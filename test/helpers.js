@@ -3,6 +3,8 @@
 const path = require('node:path');
 process.env.DATABASE_URL = 'postgres://test/test';
 process.env.JWT_SECRET = 'x'.repeat(40);
+// Les tests historiques créent des espaces sans boîte mail : la confirmation par e-mail est testée à part (verification-email.test.js)
+process.env.EMAIL_VERIFICATION = 'false';
 
 const calls = [];
 let handler = async () => ({ rows: [], rowCount: 0 });
@@ -24,4 +26,4 @@ async function startServer() {
   return { base, close: () => new Promise((r) => server.close(r)) };
 }
 
-module.exports = { calls, setHandler: (h) => { handler = h; }, startServer };
+module.exports = { calls, setHandler: (h) => { handler = h; }, getHandler: () => handler, startServer };

@@ -64,70 +64,83 @@ test('connexion admin : identifiants inconnus -> 401 neutre ; bon mot de passe -
 });
 
 test('paramètres : les secrets sont enregistrés chiffrés et jamais renvoyés en clair', async () => {
-  const KEY = 'tpk_secret_ABCDEFGH12345678';
+  const KEY = 'sk_test_ABCDEFGH12345678';
   const r = await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok),
-    body: JSON.stringify({ valeurs: { kkiapay_secret: KEY, kkiapay_public_key: 'pk_test_123456', kkiapay_private_key: 'tpr_private_654321' } }) });
+    body: JSON.stringify({ valeurs: { saspay_api_key: KEY, saspay_webhook_secret: 'whsec_secret_654321' } }) });
   assert.equal(r.status, 200);
   const corps = await r.text();
   assert.ok(!corps.includes(KEY), 'la réponse ne doit pas contenir la clé');
-  // en base : chiffré pour les secrets, clair pour la clé publique
-  assert.ok(stockes.get('kkiapay_secret').startsWith('enc1:'));
-  assert.ok(!stockes.get('kkiapay_secret').includes('ABCDEFGH'));
-  assert.equal(stockes.get('kkiapay_public_key'), 'pk_test_123456');
+  // en base : chiffré pour les secrets
+  assert.ok(stockes.get('saspay_api_key').startsWith('enc1:'));
+  assert.ok(!stockes.get('saspay_api_key').includes('ABCDEFGH'));
+  assert.ok(stockes.get('saspay_webhook_secret').startsWith('enc1:'));
   assert.ok(!calls.some((c) => JSON.stringify(c.params || []).includes(KEY)), 'la clé ne doit jamais être envoyée en clair à la base');
 
   const g = await (await fetch(`${srv.base}/api/admin/parametres`, { headers: H(adminTok) })).json();
-  assert.equal(g.parametres.kkiapay_secret.definie, true);
-  assert.equal(g.parametres.kkiapay_secret.source, 'admin');
-  assert.equal(g.parametres.kkiapay_secret.apercu, '••••5678');
+  assert.equal(g.parametres.saspay_api_key.definie, true);
+  assert.equal(g.parametres.saspay_api_key.source, 'admin');
+  assert.equal(g.parametres.saspay_api_key.apercu, '••••5678');
+  assert.equal(g.saspay_mode, 'sandbox');
+  assert.equal(g.webhook_saspay, '/api/webhooks/saspay');
   assert.ok(!JSON.stringify(g).includes(KEY));
-  assert.equal(g.parametres.kkiapay_public_key.valeur, 'pk_test_123456');
 });
 
 test('paramètres : champ secret vide = valeur conservée ; effacer la supprime', async () => {
-  await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ valeurs: { kkiapay_secret: 'cle-secrete-12345' } }) });
-  const avant = stockes.get('kkiapay_secret');
-  let r = await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ valeurs: { kkiapay_secret: '', abonnement_prix: 4500 } }) });
+  await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ valeurs: { saspay_api_key: 'sk_test_cle-secrete-12345' } }) });
+  const avant = stockes.get('saspay_api_key');
+  let r = await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ valeurs: { saspay_api_key: '', abonnement_prix: 4500 } }) });
   assert.equal(r.status, 200);
-  assert.equal(stockes.get('kkiapay_secret'), avant);
+  assert.equal(stockes.get('saspay_api_key'), avant);
   assert.equal(stockes.get('abonnement_prix'), '4500');
-  r = await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ effacer: ['kkiapay_secret'] }) });
+  r = await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ effacer: ['saspay_api_key'] }) });
   assert.equal(r.status, 200);
-  assert.equal(stockes.has('kkiapay_secret'), false);
+  assert.equal(stockes.has('saspay_api_key'), false);
 });
 
-test('paramètres : validation (clé inconnue, prix hors bornes, espaces dans une clé)', async () => {
+test('paramètres : validation (clé inconnue, prix hors bornes, espaces dans une clé, clé SasPay sans préfixe sk_)', async () => {
   const put = (valeurs) => fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ valeurs }) });
   assert.equal((await put({ nimporte: 'x' })).status, 400);
   assert.equal((await put({ abonnement_prix: 5 })).status, 400);
   assert.equal((await put({ abonnement_jours: 1.5 })).status, 400);
-  assert.equal((await put({ kkiapay_secret: 'a b c d e f g' })).status, 400);
-  assert.equal((await put({ kkiapay_sandbox: 'peut-être' })).status, 400);
+  assert.equal((await put({ saspay_api_key: 'sk_test_a b c d e f g' })).status, 400);
+  assert.equal((await put({ saspay_api_key: 'pk_live_abcdefghijkl' })).status, 400);
+  assert.equal((await put({ kkiapay_secret: 'ancien-agregateur-123' })).status, 400, 'KkiaPay n\'existe plus');
   assert.equal((await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: '{}' })).status, 400);
   assert.equal(stockes.size, 0);
 });
 
-test('les clés saisies par le super admin activent KkiaPay et changent le prix, sans fuite de clé privée', async () => {
+test('la clé saisie par le super admin active SasPay et change le prix, sans fuite de clé', async () => {
   let c = await (await fetch(`${srv.base}/api/config`)).json();
   assert.deepEqual(c.agregateurs, []);
   await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok),
-    body: JSON.stringify({ valeurs: { kkiapay_public_key: 'pk_test_PUBLIC', kkiapay_private_key: 'tpr_PRIVEE_SECRETE', kkiapay_secret: 'tsk_SECRETE_API', abonnement_prix: 5000 } }) });
+    body: JSON.stringify({ valeurs: { saspay_api_key: 'sk_live_CLE_PRIVEE_SECRETE', saspay_webhook_secret: 'whsec_SECRET_WEBHOOK', abonnement_prix: 5000 } }) });
   settings.invalidate();
   const brut = await (await fetch(`${srv.base}/api/config`)).text();
   c = JSON.parse(brut);
   assert.equal(c.prix, 5000);
   assert.equal(c.agregateurs.length, 1);
-  assert.equal(c.agregateurs[0].id, 'kkiapay');
-  assert.equal(c.agregateurs[0].config.publicKey, 'pk_test_PUBLIC');
-  assert.ok(!brut.includes('PRIVEE_SECRETE') && !brut.includes('SECRETE_API'));
+  assert.equal(c.agregateurs[0].id, 'saspay');
+  assert.deepEqual(c.agregateurs[0].config, { sandbox: false });
+  assert.ok(!brut.includes('CLE_PRIVEE_SECRETE') && !brut.includes('SECRET_WEBHOOK'));
 });
 
-test('webhook KkiaPay : accepte uniquement la clé secrète enregistrée par le super admin', async () => {
-  await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ valeurs: { kkiapay_secret: 'tsk_SECRETE_API' } }) });
+test('webhook SasPay : refusé sans secret configuré, avec une mauvaise signature ou un horodatage périmé', async () => {
+  const corps = JSON.stringify({ event: 'payment.succeeded', data: { id: 'pay_1' } });
+  const post = (headers) => fetch(`${srv.base}/api/webhooks/saspay`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: corps });
   settings.invalidate();
-  const post = (secret) => fetch(`${srv.base}/api/webhooks/kkiapay`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-kkiapay-secret': secret }, body: '{}' });
-  assert.equal((await post('mauvaise')).status, 401);
-  assert.equal((await post('tsk_SECRETE_API')).status, 400); // signature acceptée, corps sans transactionId
+  assert.equal((await post({})).status, 503, 'secret du webhook non configuré');
+  await fetch(`${srv.base}/api/admin/parametres`, { method: 'PUT', headers: H(adminTok), body: JSON.stringify({ valeurs: { saspay_api_key: 'sk_test_CLE_API_123456', saspay_webhook_secret: 'whsec_SECRET_WEBHOOK' } }) });
+  settings.invalidate();
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signe = (t, secret = 'whsec_SECRET_WEBHOOK') => require('node:crypto').createHmac('sha256', secret).update(`${t}.${corps}`).digest('hex');
+  assert.equal((await post({ 'X-Webhook-Timestamp': ts, 'X-Webhook-Signature': signe(ts, 'mauvais-secret') })).status, 401);
+  assert.equal((await post({ 'X-Webhook-Timestamp': ts })).status, 400, 'signature absente');
+  const vieux = String(Math.floor(Date.now() / 1000) - 3600);
+  assert.equal((await post({ 'X-Webhook-Timestamp': vieux, 'X-Webhook-Signature': signe(vieux) })).status, 400, 'horodatage périmé');
+  // signature valide : accepté (aucun paiement en attente dans la base simulée)
+  const ok = await post({ 'X-Webhook-Timestamp': ts, 'X-Webhook-Signature': signe(ts) });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { recu: true, traites: 0 });
 });
 
 test('entreprises : suspendre, offrir des jours (bornes), listing protégé', async () => {

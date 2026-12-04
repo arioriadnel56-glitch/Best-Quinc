@@ -60,6 +60,8 @@ async function purger() {
   try {
     await db.query('DELETE FROM connexions_journal WHERE cree_le < now() - make_interval(days => $1::int)', [conformite.RETENTION_CONNEXIONS_JOURS]);
     await db.query("DELETE FROM admin_sessions WHERE expire_le < now() - interval '30 days'");
+    // Espaces créés mais dont l'adresse e-mail n'a jamais été confirmée
+    await require('./verification-email').purgerNonConfirmes((t, p) => db.query(t, p));
     // Espaces clôturés dont la durée de conservation annoncée est écoulée : suppression définitive (la politique de confidentialité le promet)
     const dus = await db.query('SELECT id FROM entreprises WHERE cloture_le IS NOT NULL AND conservation_jusqua IS NOT NULL AND conservation_jusqua < CURRENT_DATE');
     const ids = (dus.rows || []).map((r) => r.id);

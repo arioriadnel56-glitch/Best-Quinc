@@ -70,7 +70,7 @@ ${tableau(['Données', 'Pourquoi', 'Base', 'Durée'], c.DONNEES.map((d) => [esc(
 <h2>Vos choix et consentements</h2>
 <ul><li><strong>À l'inscription</strong> : vous cochez vous-même (case non cochée par défaut) l'acceptation des conditions et de cette politique. Nous conservons la version acceptée et la date, sans adresse IP.</li>
 <li><strong>Partage de statistiques avec les marques partenaires</strong> : désactivé par défaut ; vous l'activez ou le retirez à tout moment dans votre profil. Chaque changement est enregistré.</li>
-<li><strong>Services de paiement</strong> : le service de paiement (KkiaPay ou FedaPay) n'est chargé qu'après votre autorisation, au moment de payer.</li>
+<li><strong>Services de paiement</strong> : le service de paiement (SasPay) n'est contacté par votre navigateur qu'après votre autorisation, au moment de payer : vous êtes alors redirigé vers sa page de paiement sécurisée.</li>
 <li><strong>Retirer un accord</strong> : le lien « Gérer mes cookies » en bas de chaque page ; ou, pour le partage de statistiques, votre profil.</li></ul>
 <h2>Avec qui nous partageons des données</h2>
 ${tableau(['Destinataire', 'Pourquoi', 'Données concernées', 'Quand'], c.TIERS.map((t) => [esc(t.nom), esc(t.finalite), esc(t.donnees), esc(t.declencheur)]))}
@@ -97,7 +97,7 @@ function conditions(cfg) {
 <h2>4. Prix et paiement</h2>
 ${tableau(['Formule', 'Prix', 'Durée'], [['Mensuelle', `<strong>${esc(fcfa(t.m.prix))}</strong>`, `${t.m.jours} jours`], ['Annuelle', `<strong>${esc(fcfa(t.a.prix))}</strong>`, `${t.a.jours} jours`]])}
 <ul><li>Le prix affiché est le prix payé à Best-Quinca : nous n'ajoutons ni frais de dossier, ni option obligatoire, ni commission.</li>
-<li>Le paiement est <strong>ponctuel</strong> (KkiaPay ou FedaPay) : nous ne conservons aucun moyen de paiement et il n'y a <strong>aucun renouvellement automatique</strong>. Vous renouvelez quand vous le décidez.</li>
+<li>Le paiement est <strong>ponctuel</strong> (SasPay) : nous ne conservons aucun moyen de paiement et il n'y a <strong>aucun renouvellement automatique</strong>. Vous renouvelez quand vous le décidez.</li>
 <li>Le service de paiement ou votre opérateur peut appliquer ses propres frais. Le montant exact qui sera débité s'affiche dans sa fenêtre de paiement avant que vous ne confirmiez : si ce montant diffère du prix ci-dessus, ne confirmez pas et écrivez-nous.</li>
 <li>Un paiement réussi prolonge la période en cours de la durée de la formule choisie. Vous retrouvez chaque paiement dans l'application.</li>
 <li>Les prix peuvent changer ; le nouveau prix ne s'applique qu'aux paiements effectués après la modification, jamais à une période déjà payée.</li></ul>

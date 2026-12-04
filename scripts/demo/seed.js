@@ -60,13 +60,13 @@ async function creerBoutique(adminTok, d, sponsors) {
   const ins = await call('POST', '/api/entreprises/inscription', { nom_entreprise: d.nom, nom_complet: d.proprio, telephone: d.tel, email: d.email, mot_de_passe: 'Demo2026pass', slug: d.slug });
   const tok = ins.token;
   const ent = (await pool.query('SELECT id FROM entreprises WHERE slug = $1', [d.slug])).rows[0].id;
-  // abonnements + paiements (insertion directe : le paiement réel passe par KkiaPay)
+  // abonnements + paiements (insertion directe : le paiement réel passe par SasPay)
   const periodes = d.periodes; // [{debutJ, statut}]
   let k = 0;
   for (const p of periodes) {
     const ab = await pool.query(`INSERT INTO abonnements (entreprise_id, montant, statut, date_debut, date_fin) VALUES ($1, 3000, 'actif', CURRENT_DATE + $2::int, CURRENT_DATE + $2::int + 30) RETURNING id`, [ent, p]);
     await pool.query(`INSERT INTO paiements (entreprise_id, abonnement_id, agregateur, reference_transaction, montant, statut, cree_le, confirme_le)
-      VALUES ($1, $2, 'kkiapay', $3, 3000, 'reussi', now() + ($4::int || ' days')::interval, now() + ($4::int || ' days')::interval)`, [ent, ab.rows[0].id, `KKP-${ent}${String(1000 + (k++) * 7 + int(0, 6))}`, p]);
+      VALUES ($1, $2, 'saspay', $3, 3000, 'reussi', now() + ($4::int || ' days')::interval, now() + ($4::int || ' days')::interval)`, [ent, ab.rows[0].id, `KKP-${ent}${String(1000 + (k++) * 7 + int(0, 6))}`, p]);
   }
   if (d.temp) await pool.query("INSERT INTO abonnements (entreprise_id, montant, statut, date_debut, date_fin) VALUES ($1, 0, 'actif', CURRENT_DATE - 1, CURRENT_DATE + 30)", [ent]);
   if (d.profil) {
@@ -161,8 +161,8 @@ async function ventes(b, n, jours, d) {
   await call('POST', `/api/ventes/${norm.id}/remboursements`, { lignes: [{ ligne_id: dn.lignes[0].id, quantite: 1 }], motif: 'Pot de peinture défectueux', mode_paiement: 'especes' }, main.tok);
   const dc = await call('GET', `/api/ventes/${c3.id}`, null, main.tok);
   await call('POST', `/api/ventes/${c3.id}/remboursements`, { lignes: [{ ligne_id: dc.lignes[1].id, quantite: 2 }], motif: 'Pinceaux non utilisés', mode_paiement: 'especes' }, main.tok);
-  // FedaPay en mode test (clés fictives) : les deux agrégateurs apparaissent sur la page Abonnement
-  await call('PUT', '/api/admin/parametres', { valeurs: { fedapay_public_key: 'pk_sandbox_demo', fedapay_secret_key: 'sk_sandbox_demo', fedapay_sandbox: true }, effacer: [] }, adm);
+  // SasPay en mode test (clé fictive) : le moyen de paiement apparaît sur la page Abonnement
+  await call('PUT', '/api/admin/parametres', { valeurs: { saspay_api_key: 'sk_test_demo_sandbox_000000' }, effacer: [] }, adm);
   // Stock : garder les valeurs finales (le ciment 32,5 a baissé avec la vente)
   await pool.query(`UPDATE produits SET quantite_stock = 18 WHERE id = $1`, [main.ids['CIM-325'].id]);
   // Inventaire n°1 : fait avec la secrétaire et validé il y a 12 jours (historique)
@@ -205,7 +205,7 @@ async function ventes(b, n, jours, d) {
   // Paiements en attente / échoué pour le filtre
   const e1 = (await pool.query(`SELECT id FROM entreprises WHERE slug = 'le-bon-clou'`)).rows[0].id;
   const e2 = (await pool.query(`SELECT id FROM entreprises WHERE slug = 'comptoir-du-batisseur'`)).rows[0].id;
-  await pool.query(`INSERT INTO paiements (entreprise_id, agregateur, reference_transaction, montant, statut, cree_le) VALUES ($1, 'kkiapay', 'KKP-ECH-7781', 3000, 'echoue', now() - interval '2 days'), ($2, 'kkiapay', NULL, 3000, 'en_attente', now() - interval '3 hours')`, [e1, e2]);
+  await pool.query(`INSERT INTO paiements (entreprise_id, agregateur, reference_transaction, montant, statut, cree_le) VALUES ($1, 'saspay', 'SSP-ECH-7781', 3000, 'echoue', now() - interval '2 days'), ($2, 'saspay', NULL, 3000, 'en_attente', now() - interval '3 hours')`, [e1, e2]);
   // Étalement des paiements sur 6 mois pour le graphique (déjà fait par les périodes) ; mois courant : ajouter des paiements récents
   const tous = (await pool.query(`SELECT id FROM entreprises WHERE slug <> 'chez-maman-clou'`)).rows;
   console.log('OK seed — entreprises:', tous.length + 1, '| partenaires:', sp);

@@ -71,13 +71,13 @@ Remplacez les captures par celles de votre propre boutique de démonstration si 
   | Nom, e-mail | Oui | Non | Fonctionnement, gestion du compte | Non |
   | Numéro de téléphone | Oui | Non (sauf commande de réassort demandée par l'utilisateur) | Fonctionnement | Oui |
   | Historique d'achats / données de vente | Oui | Non | Fonctionnement | Non |
-  | Informations de paiement (carte, Mobile Money) | **Non** : saisies chez KkiaPay/FedaPay | — | — | — |
+  | Informations de paiement (carte, Mobile Money) | **Non** : saisies chez SasPay | — | — | — |
   - Données chiffrées en transit : **oui** (HTTPS).
   - L'utilisateur peut demander la suppression de ses données : **oui**, dans l'application (Profil → Supprimer mon espace) et sur l'URL ci-dessus.
   - Données vendues : non.
 
 ## 7. ⚠ Règle des paiements Google (à connaître)
-Google impose Google Play Billing pour les contenus et services numériques **achetés dans l'application**. Best-Quinca se paie par KkiaPay et FedaPay.
+Google impose Google Play Billing pour les contenus et services numériques **achetés dans l'application**. Best-Quinca se paie par SasPay.
 **Ce que fait déjà l'application Android** : lorsqu'elle est ouverte depuis Google Play, la page *Abonnement* affiche seulement l'état de l'abonnement (« actif jusqu'au… ») et **ne propose aucun paiement, aucun prix, aucun lien de paiement**. L'abonnement s'achète sur le site, dans un navigateur, comme pour les logiciels professionnels (même principe que d'autres applications de gestion d'entreprise).
 **Ce que je ne peux pas garantir** : que Google accepte ce fonctionnement. Si la relecture le refuse, l'alternative est d'intégrer Google Play Billing (paiement via le Play Store, avec une commission de Google). Dites-le-moi si cela arrive.
 Limite connue : le mode « Play Store » est détecté à l'ouverture de l'application ; dans de rares cas de restauration par Android, la détection peut manquer et la page de paiement normale s'afficherait.
